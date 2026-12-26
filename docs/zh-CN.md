@@ -41,3 +41,7 @@ v0.2 采用内存状态。进程重启会分配新的 Authority ID。Codex 支�
 ## 非阻塞问答
 
 `execution.invite` 立即返回，绑定当前 Execution 和指定的回复者。获授权的一方通过 `requests.respond` 回复一次，执行结束后机会失效。`requests.receipt` 查询真实投递证据。只有获邀回复权的参与者无法任意插话。原生审批继续等待决策，普通文本不能替代审批。0.2 新增必填的 `blocking` 标记，通信双方需同步升级。
+
+[Python 与 Node.js 互通示例](python.md#two-languages)默认演示指导。给发布端加上 `--invite`，Node.js 端就只能回答一次。它会检查重复回答是否失效，并查询原请求的回执。
+
+[原生 CLI 测试](adapters.md#reproduce-the-integration-checks)使用本地模拟服务。Codex 测试为每条输入生成唯一标记，核对请求中的线程、回合及用户输入后才报告 `model_visible`。Claude Code 测试在第一条响应结束前写入第二条消息，两条消息都收到回显，但第二条由下个回合消费。因此持久流不开放同轮指导和获邀回复。

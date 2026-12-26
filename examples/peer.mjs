@@ -19,8 +19,26 @@ async function call(method, params) {
   const reply = JSON.parse((await frames.next()).value);
   assert.equal(reply.jsonrpc, "2.0");
   assert.equal(reply.id, id);
-  if (reply.error) throw Error(String(reply.error.code));
+  if (reply.error) throw Object.assign(Error(method), { code: reply.error.code });
   return reply.result;
+}
+
+async function replyOnce(target) {
+  const { items } = await call("requests.list", { target });
+  assert.equal(items.length, 1);
+  const [{ id, kind, blocking, prompt }] = items;
+  assert.equal(kind, "input");
+  assert.equal(blocking, false);
+  assert.equal(prompt, "Which bullet style?");
+  const params = { target, id, answer: "Use dashes." };
+  const { resolved, receipt } = await call("requests.respond", params);
+  assert.equal(resolved, true);
+  assert.equal(receipt.id, id);
+  assert.equal(receipt.mode, "response");
+  assert.deepEqual(receipt.execution, target);
+  // The invitation is consumed. Query its receipt using the same target and ID.
+  await assert.rejects(call("requests.respond", params), { code: -32002 });
+  return receipt;
 }
 
 try {
@@ -30,19 +48,26 @@ try {
   const { items: [target] } = await call("context.follow", { target: contexts[0].ref });
   assert.equal(target.authority, authority);
   const before = await call("events.read", { target });
-  const id = randomUUID();
-  const edit = await call("intervention.submit", { target, id, mode: "steer", text: "Use dashes." });
-  assert.equal(edit.evidence[0].stage, "accepted");
-  let receipt = edit;
-  while (!receipt.closed) {
-    receipt = await call("intervention.get", { target, id, after: receipt.evidence.length, wait_ms: 1000 });
-  }
+  const { allowed } = await call("execution.get", { target });
+  const steer = allowed.includes("steer");
+  let receipt = steer
+    ? await call("intervention.submit", { target, id: randomUUID(), mode: "steer", text: "Use dashes." })
+    : await replyOnce(target);
+  assert.equal(receipt.evidence[0].stage, "accepted");
+  const { id } = receipt;
+  const method = steer ? "intervention.get" : "requests.receipt";
+  do {
+    receipt = await call(method, { target, id, after: receipt.evidence.length, wait_ms: 1000 });
+    assert.equal(receipt.id, id);
+    assert.deepEqual(receipt.execution, target);
+    assert.equal(receipt.mode, steer ? "steer" : "response");
+  } while (!receipt.closed);
   assert.equal(receipt.evidence.at(-1).stage, "delivered");
   const after = await call("events.read", { target, after: before.cursor });
   assert.equal(before.items.at(-1).data.bullet, "*");
   assert.equal(after.items[0].data.bullet, "-");
   assert.equal(after.closed, true);
-  console.log("Node.js → Python: * → - (delivered)");
+  console.log(`Node.js → Python: * → - (${receipt.mode} delivered)`);
 } finally {
   socket.end();
 }

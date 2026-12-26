@@ -110,6 +110,8 @@ unset O2I_TOKEN
 
 The publisher prints the UUID and socket path only. The peer consumes the initial event, requests dashes instead of asterisks, waits for delivery and validates the resulting event. It uses only built-in Node.js modules. For an automated run use `python -m pytest -q tests/test_node.py` with the test dependencies installed.
 
+Run the same snippet with `python examples/publisher.py --invite` for a second exchange. The publisher grants `respond.input` and withholds `intervene.steer`. The peer finds the nonblocking invitation in `requests.list`, answers once, checks that a duplicate gets `-32002`, then uses `requests.receipt` to confirm delivery. The two runs print `(steer delivered)` and `(response delivered)` respectively.
+
 ## Nonblocking replies
 
 The host chooses when to open an invitation. The peer can answer once and only while the original execution lives. `Grant.subject` is the host's trusted identity for that peer. Share the request ID through an authorized message or let the peer call `remote.requests(ref)`.

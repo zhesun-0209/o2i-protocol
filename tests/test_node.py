@@ -15,7 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js is optional")
-async def test_node_to_python():
+@pytest.mark.parametrize("args,mode", [((), "steer"), (("--invite",), "response")])
+async def test_node_to_python(args, mode):
     with tempfile.TemporaryDirectory(dir="/tmp") as folder:
         env = {
             **os.environ,
@@ -29,6 +30,7 @@ async def test_node_to_python():
                 host = await asyncio.create_subprocess_exec(
                     sys.executable,
                     "examples/publisher.py",
+                    *args,
                     cwd=ROOT,
                     env=env,
                     stdout=asyncio.subprocess.PIPE,
@@ -46,7 +48,7 @@ async def test_node_to_python():
                 )
                 children.append(peer)
                 output, _ = await peer.communicate()
-                assert peer.returncode == 0 and b"delivered" in output
+                assert peer.returncode == 0 and f"({mode} delivered)" in output.decode()
                 assert await host.wait() == 0
         finally:
             for child in children:
