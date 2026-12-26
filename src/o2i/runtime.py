@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from uuid import uuid4
 
 from .model import MODES, Ref, identifier, string, timestamp
-from .wire import RpcError
+from .wire import RpcError, validate_structure
 
 Handler = Callable[["Execution", str, str, str | None], Awaitable[None]]
 
@@ -118,6 +118,9 @@ class Execution(Signal):
             raise RuntimeError("Execution ended")
         if identifier(event).startswith("execution.") or not isinstance(data, dict):
             raise ValueError("Expected an adapter event and an object")
+        # Reject unencodable data before appending it to every reader's stream.
+        # A successful events.read frame nests data under result.items[i].data.
+        validate_structure(data, depth=4)
         payload = json.dumps(data, allow_nan=False, ensure_ascii=False, separators=(",", ":"))
         if len(payload.encode("utf-8")) > 8192:
             raise ValueError("Event data exceeds 8192 bytes")

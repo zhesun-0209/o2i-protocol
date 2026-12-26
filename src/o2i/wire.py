@@ -40,7 +40,7 @@ def _number(value: str) -> float:
     return number
 
 
-def _validate(value: object, depth: int = 0) -> None:
+def validate_structure(value: object, depth: int = 0) -> None:
     """Exclude lone surrogate escapes, coerced keys and unbounded nesting."""
     if depth > 64:
         raise ValueError("JSON nesting exceeds 64 levels")
@@ -51,14 +51,14 @@ def _validate(value: object, depth: int = 0) -> None:
             if not isinstance(key, str):
                 raise TypeError("Expected string keys")
             key.encode("utf-8")
-            _validate(item, depth + 1)
+            validate_structure(item, depth + 1)
     elif isinstance(value, (list, tuple)):
         for item in value:
-            _validate(item, depth + 1)
+            validate_structure(item, depth + 1)
 
 
 def _encode(obj: dict) -> bytes:
-    _validate(obj)
+    validate_structure(obj)
     payload = json.dumps(obj, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode(
         "utf-8"
     )
@@ -168,7 +168,7 @@ class Peer:
                         parse_constant=_number,
                         parse_float=_number,
                     )
-                    _validate(packet)
+                    validate_structure(packet)
                 except (ValueError, RecursionError):
                     await self._write(_encode(_error(None, RpcError(-32700, "Parse error"))))
                     continue

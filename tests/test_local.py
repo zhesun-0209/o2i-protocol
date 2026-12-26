@@ -18,6 +18,7 @@ from o2i import (
     new_token,
     serve_local,
 )
+from o2i.protocol import dispatch
 
 
 @pytest.fixture
@@ -82,6 +83,30 @@ async def test_wrong_token_default_reverse_denied_and_socket_preserved(directory
             with pytest.raises(RpcError):
                 await link.resources("execution")
     assert not list(directory.path.iterdir())
+
+
+async def test_event_payloads_fit_both_in_process_and_remote_pages(directory):
+    owner = Authority()
+    work = owner.start()
+    token, grant = new_token(), Grant({"observe.events"})
+    nested = "leaf"
+    for _ in range(60):
+        nested = {"child": nested}
+    # The RPC result, items array, event and data occupy four levels.
+    with pytest.raises(ValueError):
+        work.emit("too_deep", {"child": nested})
+    with pytest.raises(TypeError):
+        work.emit("coerced_keys", {"child": {1: "a", "1": "b"}})
+    assert work.cursor == 1
+    work.emit("at_limit", nested)
+    work.finish()
+    async with (
+        serve_local(owner, {token: grant}, directory=directory),
+        connect_local(Authority(), owner.id, token, directory=directory) as remote,
+    ):
+        local = await dispatch(owner, grant, "events.read", {"target": work.ref.wire()})
+        assert await remote.read(work.ref) == local
+        assert local["items"][1]["data"] == nested
 
 
 async def test_idempotent_steer_survives_disconnect_and_no_rollover(directory):
