@@ -135,4 +135,6 @@ work.emit("progress", {"step": "collecting inputs"})
 
 On the peer, send `await remote.respond(ref, key, "plain")`. Use `await remote.response_receipt(ref, key, after=1, wait_ms=1000)` to check for subsequent evidence. A lost acknowledgment is never a reason to send the answer as an ordinary message. A nonblocking invitation can expire without generating a receipt. No waiting task is created until the answer arrives.
 
+The Python host dispatches invited replies and steering in admission order on each execution. They remain queued through a disconnect. An interrupt can overtake both. If the execution ends, undispatched inputs become `stale`. A dispatched input with no confirmed outcome closes as `unknown`. See the [reconnect test](../tests/test_local.py).
+
 Use `await work.ask("approval", prompt)` for a decision the protected operation must await. Neither operation changes how unrelated tasks are scheduled. The [duplex test](../tests/test_replies.py) exercises simultaneous replies while an independent approval remains outstanding.

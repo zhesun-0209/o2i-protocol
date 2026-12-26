@@ -117,6 +117,65 @@ async def test_idempotent_steer_survives_disconnect_and_no_rollover(directory):
             assert successor.state == "active" and calls == ["edit"]
 
 
+@pytest.mark.parametrize("interrupt", [False, True])
+async def test_reconnect_with_mixed_input_in_flight(directory, interrupt):
+    owner, reader = Authority(), Authority()
+    grant = Grant({"respond.input", "intervene.steer", "intervene.interrupt"})
+    token = new_token()
+    started, release = asyncio.Event(), asyncio.Event()
+    seen = []
+
+    async def handle(work, key, mode, text):
+        seen.append((mode, text))
+        if mode == "interrupt":
+            work.finish("interrupted")
+            return
+        if text == "first":
+            started.set()
+            await release.wait()
+        if work.state == "active":
+            work.report(key, "delivered")
+            if text == "last":
+                work.finish()
+
+    context = owner.context("thread")
+    work = owner.start(context=context, handler=handle, modes=["steer", "interrupt"])
+    first, last = [
+        work.invite(prompt, recipient=grant.subject, handler=handle) for prompt in ("A?", "B?")
+    ]
+    async with (
+        asyncio.timeout(5),
+        serve_local(owner, {token: grant}, directory=directory),
+    ):
+        async with connect_local(reader, owner.id, token, directory=directory) as peer:
+            await peer.respond(work.ref, first, "first")
+            await started.wait()
+            steer = await peer.steer(work.ref, "middle")
+            await peer.respond(work.ref, last, "last")
+        async with connect_local(reader, owner.id, token, directory=directory) as peer:
+            assert seen == [("response", "first")]
+            assert not (await peer.response_receipt(work.ref, last))["closed"]
+            if interrupt:
+                stop = await peer.interrupt(work.ref)
+                ended = await peer.wait_receipt(work.ref, stop["id"])
+                assert ended["evidence"][-1]["stage"] == "interrupted"
+            release.set()
+            middle = await peer.wait_receipt(work.ref, steer["id"])
+            receipts = [
+                await peer.response_receipt(work.ref, first),
+                middle,
+                await peer.response_receipt(work.ref, last),
+            ]
+            assert all(r["closed"] and r["execution"] == work.ref.wire() for r in receipts)
+            stages = [r["evidence"][-1]["stage"] for r in receipts]
+            if interrupt:
+                assert stages == ["unknown", "stale", "stale"]
+                assert seen == [("response", "first"), ("interrupt", None)]
+            else:
+                assert stages == ["delivered"] * 3
+                assert seen == [("response", "first"), ("steer", "middle"), ("response", "last")]
+
+
 async def test_two_process_demo():
     env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")}
     proc = await asyncio.create_subprocess_exec(
