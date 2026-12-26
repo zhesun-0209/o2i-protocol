@@ -1,0 +1,19 @@
+# Contributing
+
+Start with the smallest reproducible exchange. For a protocol change, describe which existing wire behavior is ambiguous, propose the new requirement, and include a positive and negative example. For an adapter, identify the native boundary that prevents a late intervention from reaching later work.
+
+Run from a Python 3.11+ environment on Linux or macOS.
+
+```sh
+python -m pip install -e '.[test]'
+ruff check
+ruff format --check
+python -m pytest -q
+o2i demo
+```
+
+The TLS tests use the OpenSSL CLI. The independent [JavaScript peer](examples/peer.mjs) uses Node.js 22+. The [native CLI tests](docs/adapters.md#reproduce-the-integration-checks) are opt-in and use local response fixtures. Do not commit transcripts, credentials, native agent configuration or session recordings.
+
+Keep wire changes aligned across [the specification](spec/README.md), [schema](spec/schema.json), [vectors](spec/vectors.json) and tests. The Python implementation is one binding. Other implementations can use different internals.
+
+Contributions are provided under the project's [MIT license](LICENSE).

@@ -1,0 +1,182 @@
+"""Harness boundary checks using injected RPC and SDK objects."""
+
+import asyncio
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+
+from o2i.adapters import ClaudeResponse, CodexTurn
+from o2i.runtime import STALE, UNSUPPORTED, Authority
+from o2i.wire import RpcError
+
+
+def submit(binding, text=None):
+    return binding.execution.submit(
+        "observer", str(uuid4()), "steer" if text else "interrupt", text
+    )
+
+
+def evidence(receipt):
+    return [event["stage"] for event in receipt.evidence]
+
+
+async def wait_for_stage(receipt, stage):
+    async with asyncio.timeout(2):
+        while stage not in evidence(receipt):
+            assert not receipt.closed, evidence(receipt)
+            await receipt.changed.wait()
+
+
+def item(cid, thread_id="thread", turn_id="turn"):
+    return {
+        "threadId": thread_id,
+        "turnId": turn_id,
+        "item": {"type": "userMessage", "clientId": cid, "content": "private user input"},
+    }
+
+
+def ended(status, turn_id="turn"):
+    return {"threadId": "thread", "turn": {"id": turn_id, "status": status}}
+
+
+def test_observation_default_exposes_no_interventions():
+    a = Authority()
+    for binding in (
+        CodexTurn(a, thread_id="thread", turn_id="turn"),
+        ClaudeResponse(a),
+    ):
+        assert not binding.execution.modes
+        with pytest.raises(RpcError) as error:
+            submit(binding)
+        assert error.value.code == UNSUPPORTED
+    with pytest.raises(ValueError):
+        CodexTurn(a, thread_id="", turn_id="turn")
+
+
+async def test_codex_uses_exact_target_and_correlated_echo():
+    sent = []
+
+    async def rpc(method, params):
+        sent.append((method, params))
+        return {"turnId": "turn"}
+
+    a = Authority()
+    agent, context = a.agent("engineer"), a.context("workspace")
+    binding = CodexTurn(
+        a, thread_id="thread", turn_id="turn", rpc=rpc, agent=agent, context=context
+    )
+    x = binding.execution
+    assert x.agent == agent and x.context == context
+    r1 = submit(binding, "stay here")
+    r2 = submit(binding, "stay here")
+    await wait_for_stage(r2, "acknowledged")
+    first, second = [params["clientUserMessageId"] for _, params in sent]
+    assert first != second
+    assert sent[0] == (
+        "turn/steer",
+        {
+            "threadId": "thread",
+            "expectedTurnId": "turn",
+            "clientUserMessageId": first,
+            "input": [{"type": "text", "text": "stay here"}],
+        },
+    )
+    for params in [item(first, "other"), item(first, turn_id="later"), item(None)]:
+        binding.notify("item/completed", params)
+    assert evidence(r1) == ["accepted", "acknowledged"]
+    binding.notify("item/started", item(second))
+    binding.notify("item/completed", item(second))
+    binding.notify("turn/completed", ended("completed"))
+    binding.notify("item/completed", item(first))
+    assert evidence(r1) == ["accepted", "acknowledged", "unknown"]
+    assert evidence(r2) == ["accepted", "acknowledged", "delivered"]
+    assert "private" not in str(x.events) and "stay here" not in str(x.events)
+    with pytest.raises(RpcError) as error:
+        submit(binding, "do not fall through to a new turn")
+    assert error.value.code == STALE and len(sent) == 2
+
+
+async def test_codex_echo_can_precede_rpc_return():
+    async def rpc(method, params):
+        binding.notify("item/completed", item(params["clientUserMessageId"]))
+        return {"turnId": "turn"}
+
+    binding = CodexTurn(Authority(), thread_id="thread", turn_id="turn", rpc=rpc)
+    receipt = submit(binding, "go")
+    await wait_for_stage(receipt, "delivered")
+    assert evidence(receipt) == ["accepted", "delivered"]
+
+
+async def test_codex_mismatched_rpc_result_never_confirms_delivery():
+    async def rpc(method, params):
+        return {"turnId": "different"}
+
+    binding = CodexTurn(Authority(), thread_id="thread", turn_id="turn", rpc=rpc)
+    receipt = submit(binding, "go")
+    await wait_for_stage(receipt, "unknown")
+    assert evidence(receipt) == ["accepted", "unknown"]
+
+
+@pytest.mark.parametrize("outcome,stage", [("interrupted", "interrupted"), ("completed", "stale")])
+async def test_codex_interrupt_waits_for_target_terminal_event(outcome, stage):
+    async def rpc(method, params):
+        assert method == "turn/interrupt" and params == {"threadId": "thread", "turnId": "turn"}
+        return {}
+
+    binding = CodexTurn(Authority(), thread_id="thread", turn_id="turn", rpc=rpc)
+    receipt = submit(binding)
+    await wait_for_stage(receipt, "acknowledged")
+    binding.notify("turn/completed", ended("interrupted", "earlier"))
+    assert binding.execution.state == "active" and not receipt.closed
+    binding.notify("turn/completed", ended(outcome))
+    assert binding.execution.state == outcome
+    assert evidence(receipt) == ["accepted", "acknowledged", stage]
+
+
+@pytest.mark.parametrize(
+    "subtype,error,reason,state",
+    [
+        ("error_during_execution", True, "aborted_streaming", "interrupted"),
+        ("error_during_execution", True, "aborted_tools", "interrupted"),
+        ("error_during_execution", True, None, "failed"),
+        ("success", True, "api_error", "failed"),
+        ("success", False, "completed", "completed"),
+    ],
+)
+async def test_claude_uses_only_explicit_terminal_evidence(subtype, error, reason, state):
+    calls = []
+
+    async def interrupt():
+        calls.append("interrupt")
+
+    binding = ClaudeResponse(Authority(), exclusive_client=SimpleNamespace(interrupt=interrupt))
+    with pytest.raises(RpcError) as denied:
+        submit(binding, "cannot target this response")
+    assert denied.value.code == UNSUPPORTED
+    receipt = submit(binding)
+    await wait_for_stage(receipt, "acknowledged")
+    assert calls == ["interrupt"] and binding.execution.state == "active"
+    result = SimpleNamespace(
+        subtype=subtype, is_error=error, terminal_reason=reason, result="private"
+    )
+    binding.result(result)
+    assert binding.execution.state == state and receipt.closed
+    assert ("interrupted" in evidence(receipt)) == (state == "interrupted")
+    assert "private" not in str(binding.execution.events)
+    with pytest.raises(RpcError):
+        submit(binding)
+    assert len(calls) == 1
+
+
+async def test_claude_result_before_dispatch_leaves_session_untouched():
+    calls = []
+
+    async def interrupt():
+        calls.append("interrupt")
+
+    binding = ClaudeResponse(Authority(), exclusive_client=SimpleNamespace(interrupt=interrupt))
+    receipt = submit(binding)
+    binding.result(SimpleNamespace(subtype="success", is_error=False))
+    await asyncio.sleep(0)
+    assert evidence(receipt) == ["accepted", "stale"] and not calls

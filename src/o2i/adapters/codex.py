@@ -1,0 +1,108 @@
+"""Bind one existing Codex app-server turn without taking over its transport."""
+
+from collections.abc import Awaitable, Callable
+from uuid import uuid4
+
+from ..model import Ref
+from ..runtime import Authority, Execution
+
+RPC = Callable[[str, dict], Awaitable[dict]]
+
+
+class CodexTurn:
+    """Forward native notifications to notify(). Omit rpc for observation only."""
+
+    def __init__(
+        self,
+        authority: Authority,
+        *,
+        thread_id: str,
+        turn_id: str,
+        rpc: RPC | None = None,
+        agent: Ref | None = None,
+        context: Ref | None = None,
+    ):
+        if not all(isinstance(value, str) and value for value in (thread_id, turn_id)):
+            raise ValueError("Both native IDs are required")
+        self._thread_id = thread_id
+        self._turn_id = turn_id
+        self._rpc = rpc
+        self._pending: dict[str, str] = {}
+        self.execution = authority.start(
+            agent,
+            context,
+            handler=self._intervene if rpc is not None else None,
+            modes=("steer", "interrupt") if rpc is not None else (),
+        )
+
+    async def _intervene(
+        self, execution: Execution, intervention_id: str, mode: str, text: str | None
+    ) -> None:
+        if execution is not self.execution or execution.state != "active":
+            execution.report(intervention_id, "stale")
+            return
+        assert self._rpc is not None
+        if mode == "interrupt":
+            reply = await self._rpc(
+                "turn/interrupt", {"threadId": self._thread_id, "turnId": self._turn_id}
+            )
+            if execution.state == "active":
+                execution.report(intervention_id, "acknowledged" if reply == {} else "unknown")
+            return
+        if mode != "steer" or not text:
+            execution.report(intervention_id, "rejected")
+            return
+
+        # Use a fresh correlation ID even when different peers reuse a request ID.
+        client_id = str(uuid4())
+        self._pending[client_id] = intervention_id
+        try:
+            reply = await self._rpc(
+                "turn/steer",
+                {
+                    "threadId": self._thread_id,
+                    "expectedTurnId": self._turn_id,
+                    "clientUserMessageId": client_id,
+                    "input": [{"type": "text", "text": text}],
+                },
+            )
+        except Exception:
+            if self._pending.pop(client_id, None) is not None:
+                raise
+            return  # The echo or terminal notification won the race.
+
+        if client_id not in self._pending or execution.state != "active":
+            return
+        if isinstance(reply, dict) and reply.get("turnId") == self._turn_id:
+            execution.report(intervention_id, "acknowledged")
+        else:
+            del self._pending[client_id]
+            execution.report(intervention_id, "unknown")
+
+    def notify(self, method: str, params: dict) -> None:
+        """Accept a trusted app-server notification. Export only redacted activity."""
+        if self.execution.state != "active" or params.get("threadId") != self._thread_id:
+            return
+        if method == "turn/completed":
+            turn = params.get("turn")
+            if not isinstance(turn, dict) or turn.get("id") != self._turn_id:
+                return
+            status = turn.get("status")
+            if status in ("completed", "interrupted", "failed"):
+                self._pending.clear()
+                self.execution.finish(status)
+            return
+        if (
+            method not in ("item/started", "item/completed")
+            or params.get("turnId") != self._turn_id
+        ):
+            return
+        item = params.get("item")
+        if not isinstance(item, dict):
+            return
+        # A provider may echo the input before the RPC response arrives.
+        if item.get("type") == "userMessage" and isinstance(item.get("clientId"), str):
+            intervention_id = self._pending.pop(item["clientId"], None)
+            if intervention_id is not None:
+                self.execution.report(intervention_id, "delivered")
+        self.execution.emit("activity", {"kind": method.replace("/", "_")})

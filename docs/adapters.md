@@ -1,0 +1,82 @@
+# Connecting a running harness
+
+Keep the transport, prompt history and native permissions in your application. Create one binding for each independently identifiable unit of work. Give an authorized peer the resulting `binding.execution.ref`. A context can be reused by later bindings. An execution reference always points at its original work.
+
+| Host integration | One execution | Observation | Steering | Interrupt |
+| --- | --- | --- | --- | --- |
+| Codex app-server | One identified turn | Lifecycle and item activity | With native RPC | With native RPC |
+| Claude Agent SDK for Python | One response stream | Lifecycle | Unavailable | Exclusive, single-response client only |
+
+Both bindings default to observation only. Capabilities and peer permissions are separate. Use a narrow [grant](../src/o2i/model.py) when exposing the authority. Do not expose the native RPC channel to the peer. Keep all binding calls on the event loop that owns the authority.
+
+## Codex
+
+After the host receives the native turn ID from [Codex app-server](https://learn.chatgpt.com/docs/app-server), bind the turn and forward its notifications. Here `rpc` is the host's existing async function. It accepts a method name and parameters, returns the decoded JSON-RPC result, and raises on errors or timeouts.
+
+```python
+from o2i import Authority
+from o2i.adapters import CodexTurn
+
+authority = Authority()
+agent = authority.agent("Developer")
+context = authority.context("Fix a failing test")
+
+binding = CodexTurn(
+    authority,
+    agent=agent,
+    context=context,
+    thread_id=thread_id,
+    turn_id=turn_id,
+    rpc=rpc,
+)
+
+# In the host's existing notification loop
+binding.notify(method, params)
+```
+
+Subscribe to native events before binding and buffer any events that arrive while resolving the turn ID. This prevents a fast completion from going unnoticed. Omit `rpc` for read-only operation.
+
+- **Steering** sends `turn/steer` with the original `expectedTurnId` and a fresh `clientUserMessageId`. A matching result records `acknowledged`. A matching `userMessage.clientId` in an item notification for the same thread and turn records `delivered`. Identical text alone proves nothing. The echo can arrive first.
+- **Interrupt** sends `turn/interrupt` with the original thread and turn IDs. Only a matching `turn/completed` with status `interrupted` establishes that the turn stopped by interruption. A natural completion racing the request stays completed.
+- **Privacy** limits item events to `item_started` and `item_completed` activity markers. The adapter omits prompts, commands, tool results and native identifiers.
+
+The echo check uses fields present in the Codex 0.177.3 app-server schema. With no matching echo, delivery remains unconfirmed. There is no automatic resend or fallback to the next turn.
+
+## Claude Code
+
+The host already owns a [Claude Agent SDK streaming client](https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode). After sending the prompt, bind its response and pass exactly that stream's [ResultMessage](https://code.claude.com/docs/en/agent-sdk/python) to the binding.
+
+```python
+from claude_agent_sdk import ResultMessage
+from o2i import Authority
+from o2i.adapters import ClaudeResponse
+
+authority = Authority()
+binding = ClaudeResponse(authority)  # read-only
+async for message in client.receive_response():
+    if isinstance(message, ResultMessage):
+        binding.result(message)
+```
+
+For interruption, use `ClaudeResponse(authority, exclusive_client=client)` only when the host dedicates the streaming client to this single response. The host must prevent queued prompts, automatic follow-ups and reuse of the client for another response. Claude's interrupt targets the client. Without that isolation, a delayed call could stop different work. Use the read-only binding whenever isolation is uncertain.
+
+An SDK acknowledgement alone leaves the execution active. The terminal reasons `aborted_streaming` and `aborted_tools` establish interruption. An error result without explicit abort evidence maps to `failed`, including on older SDKs. A clean success maps to `completed`. The adapter omits steering because queued input can survive the response boundary.
+
+## Evidence limits
+
+Neither integration infers `model_visible` from a receipt, an echo or a later tool call. An interrupted outcome confirms the observed terminal state. Other actors such as a native permission callback can also cause that outcome. Keep native approvals in the host unless it explicitly delegates a particular request.
+
+## Reproduce the integration checks
+
+The default test suite uses injected native callbacks. The optional checks below connect a second local O2I authority over a Unix socket and exercise the actual CLI against a local HTTP fixture. Model outputs are synthetic. The tests use temporary home directories and require no provider account or API credits.
+
+From a checkout with test dependencies installed, choose a command for an installed CLI. Use a separate test environment for the optional Python SDK.
+
+```sh
+O2I_TEST_CODEX=1 python -m pytest -q tests/test_codex_live.py
+
+python -m pip install 'claude-agent-sdk==0.2.205'
+O2I_TEST_CLAUDE=1 python -m pytest -q tests/test_claude_live.py
+```
+
+Verified with Codex CLI 0.177.3, Claude Code 2.1.326 and Claude Agent SDK for Python 0.2.205. These checks exercise native targeting and event handling. They do not measure model behavior.

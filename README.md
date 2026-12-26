@@ -1,20 +1,105 @@
 # O2I · Observation-to-Intervention Protocol
 
-O2I lets authorized participants observe an agent as it works and intervene while the work is still in progress, even when the participants use different agent harnesses.
+**Join a running agent. Observe its work. Steer or interrupt one specific execution.**
 
-**Status** — Early design draft. This repository describes the intended scope. The wire format and SDK are still open for discussion.
+[Specification 0.1](spec/README.md) · [Python SDK](docs/python.md) · [Codex & Claude Code](docs/adapters.md) · [JSON Schema](spec/schema.json) · [中文](docs/zh-CN.md)
 
-## Protocol core
+What happens when an agent finishes while you're still deciding whether to stop it?
 
-An **execution** is a unit of work with its own identity and lifecycle. A harness might expose a turn or a run as an execution. A participant can attach to an existing execution even if someone else started it.
+O2I gives each execution a stable address. If your interrupt for **E1** arrives after **E2** has started, the host rejects it as stale. E2 keeps running. The same rule applies to steering. Another participant can follow the conversation across both executions without owning the session or starting either run.
 
-- **Observation** lets a participant inspect the execution's state and follow events as work progresses.
-- **Intervention** lets a participant request a change to that execution, such as steering ongoing work or interrupting it. Acknowledging receipt of a request and reporting its effect are separate events.
+```mermaid
+sequenceDiagram
+    participant P as Observer
+    participant H as Host adapter
+    participant A as Agent
+    A->>H: E1 already running
+    P->>H: Follow context
+    H-->>P: E1 and its visible events
+    P->>H: Steer E1
+    H-->>P: Accepted
+    H->>A: Input bound to E1
+    A-->>H: Matching input echo
+    H-->>P: Delivered
+    A->>H: E1 completed, E2 started
+    P->>H: Interrupt E1
+    H-->>P: Stale · E2 continues
+```
 
-The two capabilities can be granted independently. An observer can remain read-only, and an authorized participant can intervene without first subscribing to events.
+## Try it in a minute
 
-O2I leaves roles and deployment topology to the application. It does not require a central coordinator.
+Use Python 3.11+ on Linux or macOS. The SDK has no third-party runtime dependencies. The demo runs two real processes with deterministic handlers, a private Unix socket and no model calls.
 
-## SDK boundary
+```sh
+git clone https://github.com/zhesun-0209/o2i-protocol.git
+cd o2i-protocol
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install .
+o2i demo
+```
 
-An SDK can offer helpers to start work, attach to the resulting execution, and wait for completion. The protocol core also supports participants that join work already in progress and have no permission to start new work.
+The writer starts first. A reviewer joins, asks it to switch to Celsius and reads the updated artifact. The writer can also call the reviewer over the same connection. Look for these lines in the output.
+
+```text
+Steer     accepted → acknowledged → delivered
+Artifact  Temperature: 20°C
+Late E1   stale · E2 still active
+Stop E2   accepted → interrupted
+```
+
+Try a second implementation with the [standalone Node.js peer](examples/peer.mjs) and [Python publisher](examples/publisher.py). See [how to run them](docs/python.md#two-languages).
+
+## What travels over the wire?
+
+| Concept | Contract |
+| --- | --- |
+| **Authority** | Owns a namespace and resolves references. One adapter can run independently, or one host can manage several adapters. |
+| **Agent** | Optional identity of the participant performing the work. |
+| **Context** | Groups executions and lets a peer follow new ones through idle periods. Each harness keeps its own memory. |
+| **Execution** | One addressable unit of work. It may contain many tool calls and model requests. |
+| **Observation** | Read authorized status, cursor-based events or explicitly published artifacts. |
+| **Intervention** | Submit a targeted `steer` or `interrupt` and check its evidence. A retry with the same identity cannot silently start new work. |
+
+An accepted request tells you the host admitted it. A matched echo establishes delivery. Only direct evidence of inclusion in a model request warrants `model_visible`. None of these signals measures whether the model followed the advice.
+
+## Connect an existing harness
+
+```python
+from o2i import Authority
+from o2i.adapters import CodexTurn
+
+owner = Authority()
+# Use IDs and the RPC function from the host's existing app-server connection.
+turn = CodexTurn(owner, thread_id=thread_id, turn_id=turn_id, rpc=rpc)
+target = turn.execution.ref
+# Forward native notifications as they arrive.
+turn.notify(method, params)
+```
+
+| Reference binding | Observe | Steer | Interrupt |
+| --- | --- | --- | --- |
+| Codex app-server | Lifecycle and redacted activity | Exact turn | Exact turn |
+| Claude Agent SDK | Response lifecycle | Unsupported | Exclusive single-response client only |
+| Custom harness | Host-selected events | Opt in | Opt in |
+
+[Binding instructions and native CLI tests](docs/adapters.md) · [Grant and connect](docs/python.md)
+
+## Discovery and trust
+
+Each independently started peer needs a point of contact. On one machine, `o2i discover` lists candidates in a [private runtime directory](docs/discovery.md). Across machines, configure a [trusted TLS endpoint](docs/tls.md) and expected authority ID. Credentials travel separately from discovery. Authenticate once per link and grant each direction independently. No central coordinator is required.
+
+## Implement O2I in another language
+
+1. Read the [core semantics](spec/README.md) and [duplex framing](docs/transport.md).
+2. Validate frames against [JSON Schema 2020-12](spec/schema.json) and the [positive and negative vectors](spec/vectors.json).
+3. Exercise terminal races, permission boundaries, reconnects and evidence with the [test suite](tests/).
+
+```sh
+python -m pip install -e '.[test]'
+python -m pytest -q
+```
+
+**Scope of 0.1.** The reference host keeps state in memory. Reconnects to a running authority preserve receipts. A fresh process uses a fresh namespace. Starting work, durable recovery, memory synchronization, orchestration and evaluation remain with the application. Review the [deployment limits](SECURITY.md) before connecting external peers.
+
+[MIT license](LICENSE) · [Contributing](CONTRIBUTING.md)

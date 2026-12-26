@@ -1,0 +1,128 @@
+"""Public API on actual sockets and across a subprocess boundary."""
+
+import asyncio
+import os
+import sys
+import tempfile
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+from o2i import (
+    Authority,
+    Grant,
+    LocalDirectory,
+    RpcError,
+    connect_local,
+    new_token,
+    serve_local,
+)
+
+
+@pytest.fixture
+def directory():
+    with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+        yield LocalDirectory(folder)
+
+
+async def test_both_peers_have_their_own_permissions(directory):
+    a, b = Authority(), Authority()
+    context = a.context("ongoing")
+    work = a.start(context=context)
+    work.publish("out", "hello")
+    bwork = b.start()
+    token = new_token()
+    access = Grant({"context.follow", "discover", "observe.artifacts", "observe.events"})
+    async with (
+        serve_local(a, {token: access}, directory=directory) as server,
+        connect_local(
+            b, a.id, token, directory=directory, reverse=Grant({"observe.status"})
+        ) as link,
+    ):
+        (reverse,) = server.links
+        assert reverse.subject == access.subject
+        stream = link.follow(context)
+        assert await anext(stream) == work.ref
+        following = asyncio.create_task(anext(stream))
+        full = link.events(work.ref)
+        assert (await anext(full))["seq"] == 1
+        reading = asyncio.create_task(anext(full))
+        assert (await reverse.status(bwork.ref))["state"] == "active"
+        with pytest.raises(RpcError):
+            await reverse.resources("execution")
+        work.finish()
+        assert (await reading)["type"] == "execution.ended"
+        assert await anext(full, None) is None
+        assert await link.artifacts(work.ref) == ["out"]
+        assert await link.artifact(work.ref, "out") == "hello"
+        second = a.start(context=context)
+        assert await following == second.ref
+        await stream.aclose()
+        assert len(await link.resources("execution")) == 2
+        with pytest.raises(RpcError):
+            await link.status(work.ref)
+    assert directory.discover() == []
+    assert not directory.socket_path(a.id).exists()
+
+
+async def test_wrong_token_default_reverse_denied_and_socket_preserved(directory):
+    a, b = Authority(), Authority()
+    b.start()
+    token = new_token()
+    async with serve_local(a, {token: Grant()}, directory=directory) as server:
+        with pytest.raises(RpcError):
+            async with connect_local(b, a.id, new_token(), directory=directory):
+                pytest.fail("access without correct token")
+        with pytest.raises(OSError):
+            async with serve_local(a, {token: Grant()}, directory=directory):
+                pytest.fail("collision")
+        async with connect_local(b, a.id, token, directory=directory):
+            (link,) = server.links
+            with pytest.raises(RpcError):
+                await link.resources("execution")
+    assert not list(directory.path.iterdir())
+
+
+async def test_idempotent_steer_survives_disconnect_and_no_rollover(directory):
+    a, b = Authority(), Authority()
+    calls = []
+    finish = asyncio.Event()
+
+    async def handler(x, key, mode, text):
+        calls.append(text)
+        await finish.wait()
+        x.report(key, "delivered")
+        x.finish()
+
+    ctx = a.context("thread")
+    work = a.start(context=ctx, modes=["steer"], handler=handler)
+    token = new_token()
+    key = str(uuid4())
+    async with serve_local(a, {token: Grant({"intervene.steer"})}, directory=directory):
+        async with connect_local(b, a.id, token, directory=directory) as remote:
+            await remote.steer(work.ref, "edit", id=key)
+        finish.set()
+        async with connect_local(b, a.id, token, directory=directory) as remote:
+            assert (await remote.wait_receipt(work.ref, key))["closed"]
+            successor = a.start(context=ctx, modes=["steer"], handler=handler)
+            duplicate = await remote.steer(work.ref, "edit", id=key)
+            assert duplicate["evidence"][-1]["stage"] == "delivered"
+            with pytest.raises(RpcError) as exc:
+                await remote.steer(work.ref, "different", id=key)
+            assert exc.value.code == -32004
+            with pytest.raises(RpcError) as exc:
+                await remote.steer(work.ref, "edit")
+            assert exc.value.code == -32002
+            assert successor.state == "active" and calls == ["edit"]
+
+
+async def test_two_process_demo():
+    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")}
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, "-m", "o2i", "demo", env=env, stdout=asyncio.subprocess.PIPE
+    )
+    out, _ = await asyncio.wait_for(proc.communicate(), timeout=20)
+    assert proc.returncode == 0
+    assert "Temperature: 20°C" in out.decode() and "stale · E2 still active" in out.decode()
+    assert "accepted → interrupted" in out.decode()
