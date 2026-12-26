@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from copy import deepcopy
+from itertools import islice
 
 from .model import KINDS, MODES, Grant, Ref, authority_id, identifier, keys, string, uint
 from .runtime import DENIED, GAP, STALE, Authority, Signal
@@ -124,7 +126,9 @@ async def _handle(auth: Authority, grant: Grant, method: str, p: dict) -> dict:
         earliest = work.events[0]["seq"]
         if after < earliest - 1:
             raise RpcError(GAP, "Event gap", {"earliest": earliest, "cursor": work.cursor})
-        items = [e for e in work.events if e["seq"] > after][:limit]
+        # In-process callers get the same isolation as a remote JSON decoder.
+        start = after + 1 - earliest
+        items = [deepcopy(event) for event in islice(work.events, start, start + limit)]
         cursor = after + len(items)
         return {
             "items": items,

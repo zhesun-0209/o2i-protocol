@@ -86,6 +86,25 @@ async def test_cursor_retention_and_immutable_published_values():
     await fails(-32602, invoke(a, g, "events.read", x.ref, wait_ms=True))
 
 
+async def test_in_process_readers_cannot_rewrite_history():
+    owner = Authority()
+    work = owner.start()
+    work.emit("progress", {"steps": [{"n": 1}]})
+    work.finish()
+    one, two = Grant({"observe.events"}), Grant({"observe.events"})
+    page = await invoke(owner, one, "events.read", work.ref)
+    page["items"][0]["seq"] = 99
+    page["items"][1]["data"]["steps"][0]["n"] = 2
+    page["items"][2]["data"]["state"] = "failed"
+
+    for reader in (one, two):
+        replay = await invoke(owner, reader, "events.read", work.ref)
+        assert replay["closed"] and replay["cursor"] == 3
+        assert [event["seq"] for event in replay["items"]] == [1, 2, 3]
+        assert replay["items"][1]["data"] == {"steps": [{"n": 1}]}
+        assert replay["items"][2]["data"] == {"state": "completed"}
+
+
 async def test_no_capability_or_permission_inference():
     a = Authority()
     x = a.start()
