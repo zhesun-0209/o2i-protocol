@@ -1,4 +1,4 @@
-"""Identity, scope and input validation for O2I 0.1."""
+"""Identity, scope and input validation for O2I 0.2."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-VERSION = "0.1"
+VERSION = "0.2"
 KINDS = ("agent", "context", "execution")
 MODES = ("steer", "interrupt")
 SCOPES = frozenset(

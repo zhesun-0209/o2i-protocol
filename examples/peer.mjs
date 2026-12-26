@@ -24,8 +24,8 @@ async function call(method, params) {
 }
 
 try {
-  const hello = await call("hello", { version: "0.1", authority: randomUUID(), target: authority, token });
-  assert.deepEqual(hello, { version: "0.1", authority });
+  const hello = await call("hello", { version: "0.2", authority: randomUUID(), target: authority, token });
+  assert.deepEqual(hello, { version: "0.2", authority });
   const { items: contexts } = await call("resources.list", { kind: "context" });
   const { items: [target] } = await call("context.follow", { target: contexts[0].ref });
   assert.equal(target.authority, authority);

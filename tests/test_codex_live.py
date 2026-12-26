@@ -69,7 +69,7 @@ async def run_codex(tmp_path, directory):
 
     authority = Authority()
     token = new_token()
-    grant = Grant({"intervene.steer", "intervene.interrupt", "observe.status"})
+    grant = Grant({"intervene.steer", "intervene.interrupt", "observe.status", "respond.input"})
     async with (
         asyncio.timeout(25),
         await asyncio.start_server(responses, "127.0.0.1", 0) as http,
@@ -128,7 +128,7 @@ async def run_codex(tmp_path, directory):
 
         pump = asyncio.create_task(read())
         try:
-            await rpc("initialize", {"clientInfo": {"name": "o2i_test", "version": "0.1.0"}})
+            await rpc("initialize", {"clientInfo": {"name": "o2i_test", "version": "0.2.0"}})
             proc.stdin.write(b'{"method":"initialized"}\n')
             data = await rpc(
                 "thread/start",
@@ -141,7 +141,7 @@ async def run_codex(tmp_path, directory):
             )
             thread = data["thread"]["id"]
             context = authority.context("scratch")
-            for mode in ("steer", "interrupt"):
+            for mode in ("steer", "response", "interrupt"):
                 started.clear()
                 release.clear()
                 data = await rpc(
@@ -160,18 +160,32 @@ async def run_codex(tmp_path, directory):
                 )
                 await started.wait()
                 ref = turn.execution.ref
-                if mode == "steer":
+                if mode == "response":
+                    key = turn.invite("Units?", recipient=grant.subject)
+                    answer = await remote.respond(ref, key, "Celsius")
+                    initial = answer["receipt"]
+                    ack = await remote.response_receipt(ref, key, after=1, wait_ms=5000)
+                    assert ack["evidence"][-1]["stage"] in ("acknowledged", "delivered")
+                    release.set()
+                elif mode == "steer":
                     initial = await remote.steer(ref, "fixture update")
                     ack = await remote.receipt(ref, initial["id"], after=1, wait_ms=5000)
                     assert ack["evidence"][-1]["stage"] in ("acknowledged", "delivered")
                     release.set()
                 else:
                     initial = await remote.interrupt(ref)
-                receipt = await remote.wait_receipt(ref, initial["id"])
+                if mode == "response":
+                    receipt = initial
+                    while not receipt["closed"]:
+                        receipt = await remote.response_receipt(
+                            ref, key, after=len(receipt["evidence"]), wait_ms=5000
+                        )
+                else:
+                    receipt = await remote.wait_receipt(ref, initial["id"])
                 release.set()
                 stages = [e["stage"] for e in receipt["evidence"]]
                 state = (await remote.status(ref))["state"]
-                if mode == "steer":
+                if mode in ("response", "steer"):
                     assert "delivered" in stages and "model_visible" not in stages
                     assert state == "completed"
                 else:

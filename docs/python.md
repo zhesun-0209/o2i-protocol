@@ -109,3 +109,28 @@ unset O2I_TOKEN
 ```
 
 The publisher prints the UUID and socket path only. The peer consumes the initial event, requests dashes instead of asterisks, waits for delivery and validates the resulting event. It uses only built-in Node.js modules. For an automated run use `python -m pytest -q tests/test_node.py` with the test dependencies installed.
+
+## Nonblocking replies
+
+The host chooses when to open an invitation. The peer can answer once and only while the original execution lives. `Grant.subject` is the host's trusted identity for that peer. Share the request ID through an authorized message or let the peer call `remote.requests(ref)`.
+
+```python
+from o2i import Grant
+
+responder = Grant({"respond.input"})
+
+
+async def accept_answer(execution, request_id, mode, text):
+    # The host processes this reply on the original execution.
+    # Native injection requires an exact native target guard.
+    execution.report(request_id, "delivered")
+    execution.emit("format_selected", {"format": text})
+
+
+key = work.invite("Plain or HTML?", recipient=responder.subject, handler=accept_answer)
+work.emit("progress", {"step": "collecting inputs"})
+```
+
+On the peer, send `await remote.respond(ref, key, "plain")`. Use `await remote.response_receipt(ref, key, after=1, wait_ms=1000)` to check for subsequent evidence. A lost acknowledgment is never a reason to send the answer as an ordinary message. A nonblocking invitation can expire without generating a receipt. No waiting task is created until the answer arrives.
+
+Use `await work.ask("approval", prompt)` for a decision the protected operation must await. Neither operation changes how unrelated tasks are scheduled. The [duplex test](../tests/test_replies.py) exercises simultaneous replies while an independent approval remains outstanding.

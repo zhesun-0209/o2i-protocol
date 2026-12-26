@@ -2,7 +2,7 @@
 
 **Join a running agent. Observe its work. Steer or interrupt one specific execution.**
 
-[Specification 0.1](spec/README.md) · [Python SDK](docs/python.md) · [Codex & Claude Code](docs/adapters.md) · [JSON Schema](spec/schema.json) · [中文](docs/zh-CN.md)
+[Specification 0.2](spec/README.md) · [Python SDK](docs/python.md) · [Codex & Claude Code](docs/adapters.md) · [JSON Schema](spec/schema.json) · [中文](docs/zh-CN.md)
 
 What happens when an agent finishes while you're still deciding whether to stop it?
 
@@ -25,6 +25,12 @@ sequenceDiagram
     P->>H: Interrupt E1
     H-->>P: Stale · E2 continues
 ```
+
+## Reply while work continues
+
+An agent can ask a question and keep working. A host calls `execution.invite(...)` to offer **one reply from one authorized participant on that execution**. A responder needs `respond.input` and no general steering privilege. A late reply expires. Native tools that require a decision still wait.
+
+[Try the SDK example](docs/python.md#nonblocking-replies) · [Native waiting behavior](docs/adapters.md#when-does-a-tool-wait) · [0.1 specification](https://github.com/zhesun-0209/o2i-protocol/tree/v0.1.0)
 
 ## Try it in a minute
 
@@ -100,6 +106,6 @@ python -m pip install -e '.[test]'
 python -m pytest -q
 ```
 
-**Scope of 0.1.** The reference host keeps state in memory. Reconnects to a running authority preserve receipts. A fresh process uses a fresh namespace. Starting work, durable recovery, memory synchronization, orchestration and evaluation remain with the application. Review the [deployment limits](SECURITY.md) before connecting external peers.
+**Scope of 0.2.** The reference host keeps state in memory. Reconnects to a running authority preserve receipts. A fresh process uses a fresh namespace. Starting work, durable recovery, memory synchronization, orchestration and evaluation remain with the application. Review the [deployment limits](SECURITY.md) before connecting external peers.
 
 [MIT license](LICENSE) · [Contributing](CONTRIBUTING.md)

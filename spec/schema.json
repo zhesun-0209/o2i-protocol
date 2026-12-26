@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "O2I v0.1 JSON-RPC frame",
+  "title": "O2I v0.2 JSON-RPC frame",
   "description": "One parsed frame per validation. Implementations also enforce UTF-8 byte bounds, integer token types, method correlation, access, ordering and state constraints.",
   "oneOf": [{"$ref": "#/$defs/request"}, {"$ref": "#/$defs/success"}, {"$ref": "#/$defs/failure"}],
   "$defs": {
@@ -40,7 +40,7 @@
       "type": "object",
       "required": ["version", "authority", "target", "token"],
       "properties": {
-        "version": {"const": "0.1"},
+        "version": {"const": "0.2"},
         "authority": {"$ref": "#/$defs/uuid"},
         "target": {"$ref": "#/$defs/uuid"},
         "token": {"type": "string", "pattern": "^[A-Za-z0-9_-]{32,128}$", "not": {"pattern": "[\\r\\n]"}}
@@ -191,13 +191,16 @@
         },
         {
           "properties": {"method": {"const": "requests.respond"}, "params": {"$ref": "#/$defs/requests.respond"}}
+        },
+        {
+          "properties": {"method": {"const": "requests.receipt"}, "params": {"$ref": "#/$defs/intervention.get"}}
         }
       ]
     },
     "helloResult": {
       "type": "object",
       "required": ["version", "authority"],
-      "properties": {"version": {"const": "0.1"}, "authority": {"$ref": "#/$defs/uuid"}},
+      "properties": {"version": {"const": "0.2"}, "authority": {"$ref": "#/$defs/uuid"}},
       "additionalProperties": false
     },
     "resource": {
@@ -326,10 +329,13 @@
     },
     "pending": {
       "type": "object",
-      "required": ["id", "kind", "prompt"],
+      "required": ["id", "kind", "prompt", "blocking"],
+      "if": {"properties": {"kind": {"const": "approval"}}},
+      "then": {"properties": {"blocking": {"const": true}}},
       "properties": {
         "id": {"$ref": "#/$defs/uuid"},
         "kind": {"enum": ["input", "approval"]},
+        "blocking": {"type": "boolean"},
         "prompt": {"$ref": "#/$defs/text"}
       },
       "additionalProperties": false
@@ -343,7 +349,7 @@
     "resolved": {
       "type": "object",
       "required": ["resolved"],
-      "properties": {"resolved": {"const": true}},
+      "properties": {"resolved": {"const": true}, "receipt": {"$ref": "#/$defs/responseReceipt"}},
       "additionalProperties": false
     },
     "evidence": {
@@ -415,12 +421,20 @@
       ]
     },
     "receipt": {
+      "$ref": "#/$defs/evidenceReceipt",
+      "properties": {"mode": {"$ref": "#/$defs/mode"}}
+    },
+    "responseReceipt": {
+      "$ref": "#/$defs/evidenceReceipt",
+      "properties": {"mode": {"const": "response"}}
+    },
+    "evidenceReceipt": {
       "type": "object",
       "required": ["execution", "id", "mode", "closed", "evidence"],
       "properties": {
         "execution": {"$ref": "#/$defs/executionRef"},
         "id": {"$ref": "#/$defs/uuid"},
-        "mode": {"$ref": "#/$defs/mode"},
+        "mode": {"enum": ["steer", "interrupt", "response"]},
         "closed": {"type": "boolean"},
         "evidence": {"$ref": "#/$defs/receiptHistory"}
       },
@@ -479,6 +493,7 @@
         {"$ref": "#/$defs/snapshot"},
         {"$ref": "#/$defs/eventPage"},
         {"$ref": "#/$defs/receipt"},
+        {"$ref": "#/$defs/responseReceipt"},
         {"$ref": "#/$defs/artifactPage"},
         {"$ref": "#/$defs/artifact"},
         {"$ref": "#/$defs/pendingPage"},

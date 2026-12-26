@@ -38,7 +38,14 @@ class Signal:
 class Pending:
     kind: str
     prompt: str
-    future: asyncio.Future
+    future: asyncio.Future | None = None
+    recipient: str | None = None
+    handler: Handler | None = None
+
+    def visible(self, subject: str) -> bool:
+        if self.future is not None:
+            return not self.future.done()
+        return self.recipient == subject
 
 
 class Receipt(Signal):
@@ -134,6 +141,34 @@ class Execution(Signal):
         finally:
             self.pending.pop(rid, None)
 
+    def invite(self, prompt: str, *, recipient: str, handler: Handler) -> str:
+        """Open a single, execution-bound input without suspending the caller."""
+        if self.state != "active" or not callable(handler):
+            raise ValueError("Expected live work and a response handler")
+        key = str(uuid4())
+        self.pending[key] = Pending(
+            "input", string(prompt), recipient=string(recipient, 256), handler=handler
+        )
+        return key
+
+    def respond(self, key: str, subject: str, answer: str | bool) -> Receipt | None:
+        """Resolve once. Nothing awaits between checking the target and consuming its ID."""
+        req = self.pending.get(key)
+        if self.state != "active" or req is None or not req.visible(subject):
+            raise RpcError(STALE, "Request no longer pending")
+        if req.kind == "approval":
+            if type(answer) is not bool:
+                raise ValueError("Approval requires a boolean")
+        else:
+            string(answer)
+        if req.future is not None:
+            req.future.set_result(answer)
+            return None
+        if len(self.receipts) >= 1024:
+            raise RpcError(LIMIT, "Receipt limit reached")
+        del self.pending[key]
+        return self._schedule(Receipt(subject, key, "response", answer), req.handler)
+
     def finish(self, state: str = "completed"):
         if state not in ("completed", "failed", "interrupted"):
             raise ValueError("Invalid terminal state")
@@ -144,7 +179,7 @@ class Execution(Signal):
         self.state = state
         self._record("execution.ended", {"state": state})
         for pending in self.pending.values():
-            if not pending.future.done():
+            if pending.future is not None and not pending.future.done():
                 pending.future.set_exception(RuntimeError("Execution ended"))
         self.pending.clear()
         for receipt in self.receipts.values():
@@ -184,6 +219,8 @@ class Execution(Signal):
             raise ValueError("Only steer takes text")
         if text is not None:
             string(text)
+        if key in self.pending:
+            raise RpcError(CONFLICT, "ID reserved for a request")
         if key in self.receipts:
             existing = self.receipts[key]
             if (existing.subject, existing.mode, existing.text) != (subject, mode, text):
@@ -194,26 +231,29 @@ class Execution(Signal):
         if mode not in self.modes:
             raise RpcError(UNSUPPORTED, "Unsupported intervention")
         if len(self.receipts) >= 1024:
-            raise RpcError(LIMIT, "Intervention budget reached")
+            raise RpcError(LIMIT, "Receipt limit reached")
         if mode == "interrupt" and any(
             r.mode == mode and not r.closed for r in self.receipts.values()
         ):
             raise RpcError(CONFLICT, "Interrupt pending")
-        r = self.receipts[key] = Receipt(subject, key, mode, text)
-        task = asyncio.create_task(self._dispatch(r))
+        return self._schedule(Receipt(subject, key, mode, text), self.handler)
+
+    def _schedule(self, r: Receipt, handler: Handler) -> Receipt:
+        self.receipts[r.id] = r
+        task = asyncio.create_task(self._dispatch(r, handler))
         self._jobs.add(task)
         task.add_done_callback(self._jobs.discard)
         return r
 
-    async def _dispatch(self, r: Receipt):
-        # Serial steering preserves admission order. Interrupt has its own lane.
+    async def _dispatch(self, r: Receipt, handler: Handler):
+        # Serialize input in admission order. Interrupt has its own lane.
         async def invoke():
             if self.state == "active" and not r.closed:
                 r.dispatched = True
-                await self.handler(self, r.id, r.mode, r.text)
+                await handler(self, r.id, r.mode, r.text)
 
         try:
-            if r.mode == "steer":
+            if r.mode in ("steer", "response"):
                 async with self._steers:
                     await invoke()
             else:

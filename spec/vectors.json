@@ -5,7 +5,7 @@
       "id": "1",
       "method": "hello",
       "params": {
-        "version": "0.1",
+        "version": "0.2",
         "authority": "20000000-0000-4000-8000-000000000002",
         "target": "10000000-0000-4000-8000-000000000001",
         "token": "EXAMPLE_ONLY_DO_NOT_USE_AS_A_TOKEN"
@@ -14,7 +14,7 @@
     {
       "jsonrpc": "2.0",
       "id": "1",
-      "result": {"version": "0.1", "authority": "10000000-0000-4000-8000-000000000001"}
+      "result": {"version": "0.2", "authority": "10000000-0000-4000-8000-000000000001"}
     },
     {"jsonrpc": "2.0", "id": "2", "method": "resources.list", "params": {"kind": "context"}},
     {
@@ -168,7 +168,14 @@
           {
             "id": "40000000-0000-4000-8000-000000000004",
             "kind": "approval",
+            "blocking": true,
             "prompt": "Run the integration tests?"
+          },
+          {
+            "id": "50000000-0000-4000-8000-000000000005",
+            "kind": "input",
+            "blocking": false,
+            "prompt": "Any preference for units?"
           }
         ]
       }
@@ -184,6 +191,39 @@
       }
     },
     {"jsonrpc": "2.0", "id": "11", "result": {"resolved": true}},
+    {
+      "jsonrpc": "2.0", "id": "reply", "method": "requests.respond",
+      "params": {
+        "target": {"authority": "10000000-0000-4000-8000-000000000001", "kind": "execution", "id": "e1"},
+        "id": "50000000-0000-4000-8000-000000000005", "answer": "Celsius"
+      }
+    },
+    {
+      "jsonrpc": "2.0", "id": "reply",
+      "result": {"resolved": true, "receipt": {
+        "execution": {"authority": "10000000-0000-4000-8000-000000000001", "kind": "execution", "id": "e1"},
+        "id": "50000000-0000-4000-8000-000000000005", "mode": "response", "closed": false,
+        "evidence": [{"stage": "accepted", "at": "2026-01-01T00:00:00.060Z", "elapsed_ms": 0}]
+      }}
+    },
+    {
+      "jsonrpc": "2.0", "id": "find", "method": "requests.receipt",
+      "params": {
+        "target": {"authority": "10000000-0000-4000-8000-000000000001", "kind": "execution", "id": "e1"},
+        "id": "50000000-0000-4000-8000-000000000005", "after": 1, "wait_ms": 1000
+      }
+    },
+    {
+      "jsonrpc": "2.0", "id": "find",
+      "result": {
+        "execution": {"authority": "10000000-0000-4000-8000-000000000001", "kind": "execution", "id": "e1"},
+        "id": "50000000-0000-4000-8000-000000000005", "mode": "response", "closed": false,
+        "evidence": [
+          {"stage": "accepted", "at": "2026-01-01T00:00:00.060Z", "elapsed_ms": 0},
+          {"stage": "delivered", "at": "2026-01-01T00:00:00.080Z", "elapsed_ms": 20}
+        ]
+      }
+    },
     {
       "jsonrpc": "2.0",
       "id": "12",
@@ -284,6 +324,18 @@
   ],
   "invalid": [
     {
+      "jsonrpc": "2.0", "id": "a", "result": {"items": [
+        {"id": "40000000-0000-4000-8000-000000000004", "kind": "approval", "blocking": false, "prompt": "Permit?"}
+      ]}
+    },
+    {
+      "jsonrpc": "2.0", "id": "b", "method": "intervention.submit",
+      "params": {
+        "target": {"authority": "10000000-0000-4000-8000-000000000001", "kind": "execution", "id": "e1"},
+        "id": "50000000-0000-4000-8000-000000000005", "mode": "response", "text": "Not invited"
+      }
+    },
+    {
       "jsonrpc": "2.0",
       "method": "events.read",
       "params": {
@@ -296,7 +348,7 @@
       "id": 1,
       "method": "hello",
       "params": {
-        "version": "0.1",
+        "version": "0.2",
         "authority": "20000000-0000-4000-8000-000000000002",
         "target": "10000000-0000-4000-8000-000000000001",
         "token": "EXAMPLE_ONLY_DO_NOT_USE_AS_A_TOKEN"
@@ -307,7 +359,7 @@
       "id": "1",
       "method": "hello",
       "params": {
-        "version": "0.1",
+        "version": "0.2",
         "authority": "20000000-0000-4000-8000-000000000002",
         "target": "10000000-0000-4000-8000-000000000001",
         "token": "EXAMPLE_ONLY_DO_NOT_USE_AS_A_TOKEN"
@@ -318,7 +370,7 @@
       "id": "1",
       "method": "hello",
       "params": {
-        "version": "0.1",
+        "version": "0.2",
         "authority": "20000000-0000-4000-8000-000000000002",
         "target": "10000000-0000-4000-8000-000000000001",
         "token": "too_short"
@@ -476,7 +528,7 @@
     {
       "jsonrpc": "2.0",
       "id": "1",
-      "result": {"version": "0.1", "authority": "10000000-0000-4000-8000-000000000001"},
+      "result": {"version": "0.2", "authority": "10000000-0000-4000-8000-000000000001"},
       "error": {"code": -32603, "message": "Internal error"}
     },
     {"jsonrpc": "2.0", "id": "17", "error": {"code": "stale", "message": "Invalid code type"}},

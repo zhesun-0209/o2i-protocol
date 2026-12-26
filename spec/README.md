@@ -1,6 +1,6 @@
-# Observation-to-Intervention Protocol · 0.1
+# Observation-to-Intervention Protocol · 0.2
 
-**Wire version `0.1` · Initial public specification**
+**Wire version `0.2` · Nonblocking input and execution-bound replies**
 
 An O2I participant can join work that another participant started, observe its progress and request a change to **that exact execution**. The host keeps control of execution, credentials and memory. Peers can play both roles on the same connection.
 
@@ -27,7 +27,7 @@ A resource reference has exactly three case-sensitive components.
 - `authority` is a canonical lowercase, hyphenated UUID. A host SHOULD generate a random UUID per independent namespace. It MAY retain one across restarts only if it restores resource bindings and retry history without ambiguity.
 - `kind` is `agent`, `context` or `execution`. Resource IDs match `[A-Za-z0-9_-][A-Za-z0-9_.~-]{0,127}` in full. IDs are opaque. Authorities MUST NOT recycle a triple, including after eviction or termination.
 - An endpoint is a route to an authority. Changing the route does not change resource identity. A host MUST NOT silently resolve another authority's references against local IDs.
-- Each execution has zero or one agent and zero or one context. Both associations are fixed for that execution. Contexts can include parallel executions and different agents. Context membership conveys no memory, prompt access, or authority to act. Cross-authority membership writes are outside 0.1.
+- Each execution has zero or one agent and zero or one context. Both associations are fixed for that execution. Contexts can include parallel executions and different agents. Context membership conveys no memory, prompt access, or authority to act. Cross-authority membership writes are outside 0.2.
 - An adapter may manage one harness or many. No central directory is required. Agent identity, native session ID, process ID and network address are independent.
 
 ## 2. Lifecycle
@@ -58,12 +58,12 @@ The connector MUST establish a trusted transport before transmitting a credentia
 
 | Parameter | Value |
 | --- | --- |
-| `version` | `"0.1"` |
+| `version` | `"0.2"` |
 | `authority` | Connector's claimed routing ID |
 | `target` | Expected listener authority ID |
 | `token` | A per-caller bearer credential, 32–128 characters from the URL-safe Base64 alphabet without padding |
 
-The listener verifies the version, target and credential and replies with `{"version":"0.1","authority":"<listener UUID>"}`. The connector MUST check both fields before issuing operations or serving reverse calls. On failure, discard the connection. Do not send the credential to another candidate. Repeating `hello` on the same connection is invalid.
+The listener verifies the version, target and credential and replies with `{"version":"0.2","authority":"<listener UUID>"}`. The connector MUST check both fields before issuing operations or serving reverse calls. On failure, discard the connection. Do not send the credential to another candidate. Repeating `hello` on the same connection is invalid.
 
 Use a fresh high-entropy token, e.g. 32 random bytes encoded as unpadded Base64url. Keep it out of references, descriptors, output and logs. The listener resolves the credential to a locally trusted principal and grants. The connector independently authorizes reverse calls for the verified listener. Reverse access defaults to none. The connector's claimed routing ID MUST NOT select privileges. If the host needs a verified connector ID, bind it to the principal out of band.
 
@@ -80,7 +80,8 @@ The serving side checks the principal, action and **exact target** on each reque
 | `intervention.submit` | `intervene.steer` or `intervene.interrupt` | Receipt |
 | `intervention.get` | Original action and submitting principal | Current receipt |
 | `artifacts.list`, `artifacts.read` | `observe.artifacts` | Page of IDs or text |
-| `requests.list`, `requests.respond` | `respond.input` or `respond.approval` | Pending requests or confirmation |
+| `requests.list`, `requests.respond` | `respond.input` or `respond.approval` | Visible requests or resolution with an optional response receipt |
+| `requests.receipt` | `respond.input` and original responding principal | Evidence for a nonblocking reply |
 
 Scopes are independent. A missing or hidden target and an unauthorized request share the same denial. Implementations SHOULD filter private material before publication, limit retained data and avoid disclosing ungranted relationships. The reference SDK fixes grants per connection. Close affected connections to revoke existing sessions.
 
@@ -109,6 +110,8 @@ An event page is `closed` only when the execution is terminal and the caller has
 
 ## 5. Intervention
 
+An implementation MUST route unsolicited input into active work through the corresponding intervention authorization even when a higher layer labels the payload a message or reply. A conversation link alone grants no access. Section 6 defines the separate authorization for a solicited response. Starting a later execution and assigning experiment budgets remain application decisions.
+
 A caller explicitly chooses an action and a specific execution. A host MUST reject substitutions, including a later execution in the same context. A native adapter MUST bind the target at the point of effect, using a native target check or an exclusive execution handle. A prior status check alone is insufficient. If the adapter cannot ensure isolation, omit that mode.
 
 ```json
@@ -129,7 +132,7 @@ A caller explicitly chooses an action and a specific execution. A host MUST reje
 - `interrupt` forbids `text`. It requests an end to this execution. The adapter MUST NOT append feedback or start another execution. At most one interrupt remains pending per execution.
 - Each submit has a client-generated canonical UUID `id` distinct from the RPC ID. Reserve it atomically before dispatch. For the same target, principal, intervention ID and identical payload, return the existing receipt without dispatching again, even after termination. Conflicting reuse is an error. A new request for ended work is stale.
 - Keep retry history while the target is addressable. If this history cannot be restored, retire the identity. After an ambiguous timeout, query or retry with **the same** target and intervention ID. Do not assume failure.
-- Steering dispatch follows admission order per execution. An interrupt can race a pending steer. Before dispatch, recheck the original target. The reference host rejects new submissions after 1024 unique admissions to one execution. Closing a peer does not cancel accepted work.
+- Steering dispatch follows admission order per execution. An interrupt can race a pending steer. Before dispatch, recheck the original target. The reference host bounds combined intervention and response receipts at 1024 per execution. Closing a peer does not cancel accepted work.
 
 ### 5.1 Receipts
 
@@ -153,7 +156,27 @@ Each evidence record contains `stage`, UTC `at` and nondecreasing integer `elaps
 ## 6. Optional host features
 
 - `artifacts.list` takes optional `after` and `limit`. `artifacts.read` takes the artifact `id` and returns `{"text":"…"}`. The reference binding exposes only host-published immutable, nonempty text up to 65536 UTF-8 bytes per artifact. IDs follow the resource ID grammar. They MUST NOT resolve arbitrary filesystem paths.
-- `requests.list` returns `items` with at most 16 visible pending records, each with a UUID `id`, `kind` and `prompt`. `requests.respond` requires the exact target, request `id` and `answer`. An `approval` takes a boolean, an `input` takes nonempty text. Prompts and text answers have an 8192-byte UTF-8 limit. A successful response is `{"resolved":true}`. Resolve once only. Ended, expired or answered requests cannot be reused. Timeouts and disconnections MUST NOT grant approval.
+### 6.1 Requests and responses
+
+`requests.list` returns up to 16 authorized, pending items, prioritizing blocking requests. Each has an opaque UUID `id`, `kind`, `prompt` and a required boolean `blocking`. A request is created by its execution owner. Responders cannot create their own invitations, change the waiting behavior or select a successor execution.
+
+| Kind | Blocking | Semantics |
+| --- | --- | --- |
+| `approval` | Always true | The protected operation waits for an explicit decision. A boolean false denies the operation. |
+| `input` | true | A caller awaits the answer on its original request. Other operations can continue independently. |
+| `input` | false | Work continues while the owner offers one reply to a specific principal. No answer is required for completion. |
+
+`blocking` describes the dependency of the requesting operation. It does not suspend the peer, connection, or whole execution. An adapter MUST preserve native permission decisions and waits. It MUST NOT resolve an approval as a side effect of a message, timeout, disconnect, or empty input. Native tools with structured answers can continue on their original native channel.
+
+`requests.respond` requires `target`, `id` and `answer`. Input takes nonempty text. Approval takes a boolean. Prompts and text answers have an 8192-byte UTF-8 limit. The owner MUST verify the exact execution, scope, allowed principal and answer type before consuming a request. At most one concurrent response succeeds. Expired, answered or unknown requests return `-32002`. An execution's end retires all pending invitations. Unanswered invitations MUST NOT hold the execution open.
+
+For a blocking request, success is `{"resolved":true}`. For a nonblocking request it additionally contains a `receipt` with `mode: "response"` and the request UUID as its ID. Resolution consumes the invitation and admits a targeted answer. It cannot promise native acceptance or model visibility. The handler MUST enforce the original target at the point of effect. If the execution ends after admission but before dispatch, the receipt closes as `stale`. Never transfer the answer to a new turn.
+
+`requests.receipt` takes the same parameters as `intervention.get`, with the original request UUID. Use this method after a lost reply. The evidence and wait semantics follow section 5.1 for text input. A response neither requires nor grants `intervene.steer`. `intervention.submit` MUST reject mode `response`. Separate budgets, which messages offer invitations, and whether to forward a host's reply into model input are application decisions.
+
+### 6.2 Upgrade from 0.1
+
+Version 0.2 adds a required waiting flag and an optional receipt to request resolution. Upgrade both peers together. The version in local discovery and `hello` must match. A 0.1 peer cannot silently consume a 0.2 invitation.
 
 ## 7. Error codes and conformance
 
@@ -171,4 +194,4 @@ See [framing errors](../docs/transport.md#concurrent-work) for standard JSON-RPC
 
 An observable host supports initialization, execution status and event reads, subject to grants. Resource discovery, contexts, intervention, artifacts and pending requests are independently optional. A host supporting an intervention mode implements both submit and receipt query. An unsupported optional method may return `-32601`. The SDK exposes all methods and defaults to granting none. A client implements the methods it uses and denies ungranted reverse calls.
 
-A conforming implementation should validate the [example frames](vectors.json) and exercise at least target rollover, replay after disconnect, lost event history, isolated grants and terminal races. The [reference tests](../tests/) cover those invariants. Protocol version `0.1` covers this specification and binding. SDK patch releases use the independent `0.1.x` version line.
+A conforming implementation should validate the [example frames](vectors.json) and exercise at least target rollover, replay after disconnect, lost event history, isolated grants and terminal races. The [reference tests](../tests/) cover those invariants. Protocol version `0.2` covers this specification and binding. SDK patch releases use the independent `0.2.x` version line.

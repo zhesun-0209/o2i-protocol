@@ -34,6 +34,10 @@ o2i demo
 
 回执区分协议接受、原生运行时确认、输入回显和模型可见。仅凭回显无法断言模型已经看见或采纳指导。连接断开也无法证明执行失败。
 
-v0.1 采用内存状态。进程重启会分配新的 Authority ID。Codex 支持精确轮次的指导和中断。Claude Code 默认只读，独占单次响应的客户端可以中断。由于其排队输入可能跨轮，适配器不声明 `steer`。
+v0.2 采用内存状态。进程重启会分配新的 Authority ID。Codex 支持精确轮次的指导和中断。Claude Code 默认只读，独占单次响应的客户端可以中断。由于其排队输入可能跨轮，适配器不声明 `steer`。
 
 [正式规范](../spec/README.md) · [Python SDK](python.md) · [发现机制](discovery.md) · [原生适配](adapters.md) · [部署边界](../SECURITY.md)
+
+## 非阻塞问答
+
+`execution.invite` 立即返回，绑定当前 Execution 和指定的回复者。获授权的一方通过 `requests.respond` 回复一次，执行结束后机会失效。`requests.receipt` 查询真实投递证据。只有获邀回复权的参与者无法任意插话。原生审批继续等待决策，普通文本不能替代审批。0.2 新增必填的 `blocking` 标记，通信双方需同步升级。

@@ -1,6 +1,6 @@
 # Deployment boundaries
 
-O2I 0.1 is an early reference protocol. Use it with a trusted host and deliberately scoped peers. A command sent to a capable agent can have real effects. Keep native approvals, sandboxing and authorization in force.
+O2I 0.2 is an early reference protocol. Use it with a trusted host and deliberately scoped peers. A command sent to a capable agent can have real effects. Keep native approvals, sandboxing and authorization in force.
 
 - Give each caller its own `new_token()` and grant. The token is a bearer secret. Distribute it separately through trusted channels. Never include it in discovery entries, transcripts, error reports or command-line arguments. Remove the grant and close existing connections before considering a token revoked.
 - Keep the [local runtime directory](docs/discovery.md) private to one trusted OS account. Same-account programs may replace files or sockets. Do not mount this directory into an untrusted sandbox. Run the adapter on the trusted side of the boundary.

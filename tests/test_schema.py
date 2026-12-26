@@ -30,6 +30,7 @@ RESULTS = {
     "artifacts.read": "artifact",
     "requests.list": "pendingPage",
     "requests.respond": "resolved",
+    "requests.receipt": "responseReceipt",
 }
 
 
@@ -75,7 +76,7 @@ async def test_live_frames(monkeypatch):
 
     async def handle(work, key, mode, text):
         work.report(key, "acknowledged")
-        if mode == "steer":
+        if mode in ("steer", "response"):
             work.report(key, "delivered")
             work.report(key, "model_visible")
         else:
@@ -87,10 +88,11 @@ async def test_live_frames(monkeypatch):
     work.emit("activity", {"step": "testing"})
     work.publish("report", "Three tests passed.")
     token = new_token()
+    user = Grant(SCOPES)
     with TemporaryDirectory(dir="/tmp") as path:
         directory = LocalDirectory(path)
         async with (
-            serve_local(host, {token: Grant(SCOPES)}, directory=directory),
+            serve_local(host, {token: user}, directory=directory),
             connect_local(Authority(), host.id, token, directory=directory) as remote,
         ):
             for kind in ("agent", "context", "execution"):
@@ -106,6 +108,10 @@ async def test_live_frames(monkeypatch):
                 (request,) = await remote.requests(work.ref)
                 await remote.respond(work.ref, request["id"], answer)
                 assert await pending == answer
+            rid = work.invite("Units?", recipient=user.subject, handler=handle)
+            assert (await remote.requests(work.ref))[0]["blocking"] is False
+            await remote.respond(work.ref, rid, "Celsius")
+            await remote.response_receipt(work.ref, rid, after=1, wait_ms=500)
             steer = await remote.steer(work.ref, "Check tests")
             await remote.wait_receipt(work.ref, steer["id"])
             stop = await remote.interrupt(work.ref)

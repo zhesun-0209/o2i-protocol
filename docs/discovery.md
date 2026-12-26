@@ -33,7 +33,7 @@ with `connect_local` or configure a [direct TLS endpoint](tls.md).
 
 ## Publish a candidate
 
-The local directory format is a convention for Unix sockets in v0.1. Other
+The local directory format is a convention for Unix sockets in v0.2. Other
 transports can use their own discovery mechanisms.
 
 1. Choose a private directory owned by the effective user, mode `0700`. Its
@@ -55,7 +55,7 @@ For example, the following record maps to
 
 ```json
 {
-  "version": "0.1",
+  "version": "0.2",
   "authority": "00000000-0000-4000-8000-000000000000",
   "pid": 1234,
   "label": "reviewer"

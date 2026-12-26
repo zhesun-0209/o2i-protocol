@@ -35,6 +35,12 @@ class CodexTurn:
             modes=("steer", "interrupt") if rpc is not None else (),
         )
 
+    def invite(self, prompt: str, *, recipient: str) -> str:
+        """Offer one reply to an explicit message from this turn."""
+        if self._rpc is None:
+            raise ValueError("A read-only binding cannot apply replies")
+        return self.execution.invite(prompt, recipient=recipient, handler=self._intervene)
+
     async def _intervene(
         self, execution: Execution, intervention_id: str, mode: str, text: str | None
     ) -> None:
@@ -49,7 +55,7 @@ class CodexTurn:
             if execution.state == "active":
                 execution.report(intervention_id, "acknowledged" if reply == {} else "unknown")
             return
-        if mode != "steer" or not text:
+        if mode not in ("steer", "response") or not text:
             execution.report(intervention_id, "rejected")
             return
 

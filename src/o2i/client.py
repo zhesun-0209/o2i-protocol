@@ -95,6 +95,12 @@ class Remote:
     async def respond(self, execution: Ref, id: str, answer: str | bool) -> dict:
         return await self.call("requests.respond", target=execution.wire(), id=id, answer=answer)
 
+    async def response_receipt(self, execution: Ref, id: str, *, after=0, wait_ms=0) -> dict:
+        """Read evidence for a nonblocking reply using its original request ID."""
+        return await self.call(
+            "requests.receipt", target=execution.wire(), id=id, after=after, wait_ms=wait_ms
+        )
+
     async def artifacts(self, execution: Ref) -> list[str]:
         names = []
         while True:

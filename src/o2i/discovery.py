@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
+from .model import VERSION
+
 
 @dataclass(frozen=True, slots=True)
 class Descriptor:
@@ -86,7 +88,7 @@ class LocalDirectory:
         _private(self.path, stat.S_IFDIR, 0o700)
         _private(self.socket_path(authority), stat.S_IFSOCK, 0o600)
         _validate_label(label)
-        record = {"version": "0.1", "authority": authority, "pid": os.getpid(), "label": label}
+        record = {"version": VERSION, "authority": authority, "pid": os.getpid(), "label": label}
         fd, staging = tempfile.mkstemp(dir=self.path)
         try:
             with os.fdopen(fd, "wb") as stream:
@@ -126,7 +128,7 @@ class LocalDirectory:
             record = json.loads(raw.decode("utf-8"))
             if (
                 not isinstance(record, dict)
-                or record.get("version") != "0.1"
+                or record.get("version") != VERSION
                 or record.get("authority") != authority
                 or type(record.get("pid")) is not int
                 or record["pid"] <= 0

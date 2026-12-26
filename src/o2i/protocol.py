@@ -75,6 +75,7 @@ async def _handle(auth: Authority, grant: Grant, method: str, p: dict) -> dict:
         "artifacts.read",
         "requests.list",
         "requests.respond",
+        "requests.receipt",
     }:
         raise RpcError(-32601, "Method not found")
     ref = Ref.parse(p["target"])
@@ -141,13 +142,15 @@ async def _handle(auth: Authority, grant: Grant, method: str, p: dict) -> dict:
         receipt = work.submit(grant.subject, authority_id(p["id"]), mode, text)
         return receipt.snapshot(ref)
 
-    if method == "intervention.get":
+    if method in ("intervention.get", "requests.receipt"):
         keys(p, "target id", "after wait_ms")
         receipt = work.receipts.get(authority_id(p["id"]))
         _require(
             receipt is not None
             and grant.subject == receipt.subject
-            and f"intervene.{receipt.mode}" in scopes
+            and (method == "requests.receipt") == (receipt.mode == "response")
+            and ("respond.input" if receipt.mode == "response" else f"intervene.{receipt.mode}")
+            in scopes
         )
         after = uint(p.get("after", 0), len(receipt.evidence))
         await _poll(receipt, p, lambda: receipt.closed or len(receipt.evidence) > after)
@@ -168,22 +171,27 @@ async def _handle(auth: Authority, grant: Grant, method: str, p: dict) -> dict:
         _require(scopes & {"respond.input", "respond.approval"})
         return {
             "items": [
-                {"id": key, "kind": req.kind, "prompt": req.prompt}
-                for key, req in work.pending.items()
-                if not req.future.done() and f"respond.{req.kind}" in scopes
+                {
+                    "id": key,
+                    "kind": req.kind,
+                    "prompt": req.prompt,
+                    "blocking": req.future is not None,
+                }
+                for key, req in sorted(
+                    work.pending.items(), key=lambda item: item[1].future is None
+                )
+                if req.visible(grant.subject) and f"respond.{req.kind}" in scopes
             ][:16]
         }
 
     keys(p, "target id answer")
     _require(scopes & {"respond.input", "respond.approval"})
-    req = work.pending.get(authority_id(p["id"]))
-    if req is None or req.future.done():
+    key = authority_id(p["id"])
+    req = work.pending.get(key)
+    if req is None or not req.visible(grant.subject):
         raise RpcError(STALE, "Request no longer pending")
     _require(f"respond.{req.kind}" in scopes)
-    if req.kind == "approval":
-        if type(p["answer"]) is not bool:
-            raise ValueError
-    else:
-        string(p["answer"])
-    req.future.set_result(p["answer"])
-    return {"resolved": True}
+    receipt = work.respond(key, grant.subject, p["answer"])
+    if receipt is None:
+        return {"resolved": True}
+    return {"resolved": True, "receipt": receipt.snapshot(ref)}
