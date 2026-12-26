@@ -21,7 +21,7 @@ pytestmark = pytest.mark.skipif(
 
 
 @asynccontextmanager
-async def loopback_client(tmp_path, *, persistent=False):
+async def loopback_client(tmp_path, *, max_turns=1, first_tool=None, **options):
     from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 
     cli = shutil.which("claude")
@@ -38,8 +38,7 @@ async def loopback_client(tmp_path, *, persistent=False):
             for line in headers.lower().splitlines():
                 if line.startswith(b"content-length:"):
                     body = await reader.readexactly(int(line.partition(b":")[2]))
-                    latest = json.loads(body)["messages"][-1]
-                    inputs.append((latest["role"], latest["content"][0]["text"]))
+                    inputs.append(json.loads(body)["messages"])
             writer.write(
                 b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
             )
@@ -61,15 +60,22 @@ async def loopback_client(tmp_path, *, persistent=False):
                     "usage": {"input_tokens": 1, "output_tokens": 0},
                 },
             )
-            send("content_block_start", index=0, content_block={"type": "text", "text": ""})
+            tool = first_tool if len(inputs) == 1 else None
+            block = tool or {"type": "text", "text": ""}
+            send("content_block_start", index=0, content_block=block)
             await writer.drain()
             started.set()
             await release.wait()
-            send("content_block_delta", index=0, delta={"type": "text_delta", "text": "fixture"})
+            delta = (
+                {"type": "input_json_delta", "partial_json": "{}"}
+                if tool
+                else {"type": "text_delta", "text": "fixture"}
+            )
+            send("content_block_delta", index=0, delta=delta)
             send("content_block_stop", index=0)
             send(
                 "message_delta",
-                delta={"stop_reason": "end_turn", "stop_sequence": None},
+                delta={"stop_reason": "tool_use" if tool else "end_turn", "stop_sequence": None},
                 usage={"output_tokens": 1},
             )
             send("message_stop")
@@ -95,25 +101,27 @@ async def loopback_client(tmp_path, *, persistent=False):
             "DISABLE_AUTOUPDATER": "1",
             "DISABLE_TELEMETRY": "1",
             "DISABLE_ERROR_REPORTING": "1",
-            "CLAUDE_CODE_SIMPLE": "1",
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
             "NO_PROXY": "127.0.0.1,localhost",
             "HTTP_PROXY": "http://127.0.0.1:1",
             "HTTPS_PROXY": "http://127.0.0.1:1",
         }
+        if first_tool is None:
+            env["CLAUDE_CODE_SIMPLE"] = "1"  # Simple mode skips SDK hooks on the tested CLI.
         with patch.dict(os.environ, env, clear=True):
-            options = ClaudeAgentOptions(
+            config = ClaudeAgentOptions(
                 cwd=tmp_path,
                 cli_path=cli,
                 settings="{}",
                 setting_sources=[],
                 tools=[],
-                max_turns=None if persistent else 1,
+                max_turns=max_turns,
                 extra_args={"replay-user-messages": None, "no-session-persistence": None},
                 system_prompt="Fixture",
                 model="claude-sonnet-4-5",
+                **options,
             )
-            async with ClaudeSDKClient(options=options) as client:
+            async with ClaudeSDKClient(options=config) as client:
                 try:
                     yield client, started, release, inputs
                 finally:
@@ -156,20 +164,24 @@ async def test_claude_native_response(tmp_path, interrupt):
             assert state == ("interrupted" if interrupt else "completed")
 
 
+async def prompt(uid):
+    yield {
+        "type": "user",
+        "uuid": uid,
+        "message": {"role": "user", "content": f"fixture-{uid}"},
+        "parent_tool_use_id": None,
+    }
+
+
 async def test_queued_input_can_outlive_the_response(tmp_path):
     """A completed streaming write during E1 can become a fresh E2 prompt."""
     from claude_agent_sdk import ResultMessage, UserMessage
 
-    async def prompt(uid):
-        yield {
-            "type": "user",
-            "uuid": uid,
-            "message": {"role": "user", "content": f"fixture-{uid}"},
-            "parent_tool_use_id": None,
-        }
+    def latest(requests):
+        return [(batch[-1]["role"], batch[-1]["content"][0]["text"]) for batch in requests]
 
     first, second = str(uuid4()), str(uuid4())
-    async with loopback_client(tmp_path, persistent=True) as (client, started, release, inputs):
+    async with loopback_client(tmp_path, max_turns=None) as (client, started, release, inputs):
         await client.query(prompt(first))
         binding = ClaudeResponse(Authority())
         assert not binding.execution.modes
@@ -177,7 +189,7 @@ async def test_queued_input_can_outlive_the_response(tmp_path):
         # Deliberately bypass the read-only binding to probe native semantics.
         # The server cannot finish E1 until after this second write succeeds.
         await client.query(prompt(second))
-        assert inputs == [("user", f"fixture-{first}")]
+        assert latest(inputs) == [("user", f"fixture-{first}")]
         release.set()
 
         echoes, results = [], []
@@ -195,4 +207,59 @@ async def test_queued_input_can_outlive_the_response(tmp_path):
                     break
         assert echoes == [first, second]
         assert results == [[first], [second]]
-        assert inputs == [("user", f"fixture-{uid}") for uid in (first, second)]
+        assert latest(inputs) == [("user", f"fixture-{uid}") for uid in (first, second)]
+
+
+@pytest.mark.parametrize("event", ["PostToolUse", "PostToolBatch"])
+async def test_hook_context_first_seen_in_next_response(tmp_path, event):
+    """Even a hook matched to E1's only tool can put previously unseen text in E2."""
+    import claude_agent_sdk as sdk
+
+    name = "mcp__fixture__tick"
+    call_id, marker = "toolu_" + uuid4().hex, "context-" + uuid4().hex
+    returned = []
+
+    @sdk.tool("tick", "Return a constant", {})
+    async def tick(_):
+        return {"content": [{"type": "text", "text": "ok"}]}
+
+    async def add_once(data, _id, _context):
+        calls = data["tool_calls"] if event == "PostToolBatch" else [data]
+        targets = [(c.get("tool_name"), c.get("tool_use_id")) for c in calls]
+        if returned or targets != [(name, call_id)]:
+            return {}
+        returned.append(data["hook_event_name"])
+        return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": marker}}
+
+    async with loopback_client(
+        tmp_path,
+        max_turns=1,
+        first_tool={"type": "tool_use", "id": call_id, "name": name, "input": {}},
+        mcp_servers={"fixture": sdk.create_sdk_mcp_server("fixture", tools=[tick])},
+        strict_mcp_config=True,
+        permission_mode="dontAsk",
+        allowed_tools=[name],
+        hooks={event: [sdk.HookMatcher(hooks=[add_once])]},
+    ) as (client, _, release, inputs):
+        release.set()
+        for number, reason in enumerate(("max_turns", "completed"), 1):
+            uid = str(uuid4())
+            await client.query(prompt(uid))
+            messages = [item async for item in client.receive_response()]
+            result = messages[-1]
+            assert isinstance(result, sdk.ResultMessage) and result.user_message_uuids == [uid]
+            assert result.terminal_reason == reason
+            assert returned == [event] and len(inputs) == number
+            echoes = [m.content for m in messages if isinstance(m, sdk.UserMessage)]
+            assert echoes and marker not in str(echoes)
+            if number == 1:
+                assert marker not in json.dumps(inputs[0])
+
+        hits = [
+            (message["role"], block["type"], block.get("tool_use_id"))
+            for message in inputs[1]
+            for block in message["content"]
+            if marker in json.dumps(block)
+        ]
+        assert json.dumps(inputs[1]).count(marker) == 1
+        assert hits == [("user", "tool_result", call_id)]

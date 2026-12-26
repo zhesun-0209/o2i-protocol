@@ -66,13 +66,15 @@ The [streaming probe](../tests/test_claude_live.py) holds the first HTTP respons
 
 Checking the active response before writing cannot prevent that rollover. Result UUIDs can help audit consumption after the fact. Keep both steering and nonblocking reply injection disabled on this stream unless a native operation can enforce the target at the point of effect.
 
+On Claude Code 2.1.326 and Python SDK 0.2.205, a tool hook could identify the originating call but could not confine its context to that response. The [hook probe](../tests/test_claude_live.py) matches one local tool call by ID and returns a unique `additionalContext` marker from `PostToolUse` or `PostToolBatch`. With `max_turns=1`, E1 ends before another model request. The test then starts E2 on the same client. Its request contains the first appearance of the marker, inside E1's `tool_result`, with no separate user message echo. Recheck this behavior when upgrading.
+
 ## Evidence limits
 
 Neither integration infers `model_visible` from a receipt, an echo or a later tool call. An interrupted outcome confirms the observed terminal state. Other actors such as a native permission callback can also cause that outcome. Keep native approvals in the host unless it explicitly delegates a particular request.
 
 ## Reproduce the integration checks
 
-The default test suite uses injected native callbacks. The optional checks below connect a second local O2I authority over a Unix socket and exercise the actual CLI against a local HTTP fixture. Model outputs are synthetic. The tests use temporary home directories and require no provider account or API credits.
+The default test suite uses injected native callbacks. The optional checks below exercise the actual CLI against a local HTTP fixture. Adapter tests connect a second O2I authority over a Unix socket. The Claude boundary probes use the native SDK directly. Model outputs are synthetic. The tests use temporary home directories and require no provider account or API credits.
 
 From a checkout with test dependencies installed, choose a command for an installed CLI. Use a separate test environment for the optional Python SDK.
 
