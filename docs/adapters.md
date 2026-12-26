@@ -42,6 +42,14 @@ Subscribe to native events before binding and buffer any events that arrive whil
 
 The echo check uses fields present in the Codex 0.177.3 app-server schema. With no matching echo, delivery remains unconfirmed. There is no automatic resend or fallback to the next turn.
 
+### Interpreting receipts during a long tool call
+
+An acknowledgement can arrive while the turn is waiting for a tool. In a local Codex 0.177.3 probe, the echo arrived when the tool yielded control. The command was still running. Record dispatch, RPC acknowledgement and the matching input echo separately. If the host can inspect model requests, record first inclusion in a request for the same turn separately as well. None of these observations establishes that the model acted on the input.
+
+An interrupted turn can leave a command running. In the same probe, a command that had already started wrote a temporary marker after the turn reached its interrupted terminal state. Scope the receipt to the turn. A host that needs a stable artifact should independently verify that writers have stopped or use an immutable snapshot. A process exit, an artifact version and an execution terminal state are distinct observations.
+
+To check an integration, run a bounded command in a disposable directory that waits and then writes a marker. Send a steer after the command starts and compare its echo with the tool's return to the model. In a separate run, interrupt the turn after the command starts, wait past the expected write time, and inspect the marker and command exit. Repeat with different tool yield intervals. Keep late tool results associated with their original tool IDs.
+
 ## Claude Code
 
 The host already owns a [Claude Agent SDK streaming client](https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode). After sending the prompt, bind its response and pass exactly that stream's [ResultMessage](https://code.claude.com/docs/en/agent-sdk/python) to the binding.
