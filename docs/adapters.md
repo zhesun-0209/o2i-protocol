@@ -81,6 +81,13 @@ O2I_TEST_CLAUDE=1 python -m pytest -q tests/test_claude_live.py
 
 Verified with Codex CLI 0.177.3, Claude Code 2.1.326 and Claude Agent SDK for Python 0.2.205. These checks exercise native targeting and event handling. They do not measure model behavior.
 
+The [Codex check](../tests/test_codex_live.py) exercises both steering and invited replies in two configurations.
+
+- `echo-only` leaves the request body unexamined. The receipt closes at `delivered` after a matching native echo and turn completion.
+- `request-witness` generates a unique input after the first request starts. The loopback server inspects the next Responses request from the CLI. It requires the original thread and turn in `client_metadata` and exactly one matching user input. Only then does the host call `execution.report(key, "model_visible")`. The following turn includes prior history, which the check excludes using the turn ID.
+
+The unique input is specific to this isolated fixture. In a live deployment, ordinary message text can recur. Leave the receipt at the strongest confirmed stage if you cannot correlate the input with that exact request. Keep raw model requests and native IDs out of public observations.
+
 ## When does a tool wait?
 
 Use the native operation and its actual contract. A question mark in a message is not a scheduling instruction.

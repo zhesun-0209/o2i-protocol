@@ -19,26 +19,43 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-async def test_codex_native_steer_and_interrupt(tmp_path):
+@pytest.mark.parametrize("inspect_input", [False, True], ids=["echo-only", "request-witness"])
+async def test_codex_native_steer_and_interrupt(tmp_path, inspect_input):
     with TemporaryDirectory(dir="/tmp") as path:
-        await run_codex(tmp_path, LocalDirectory(path))
+        await run_codex(tmp_path, LocalDirectory(path), inspect_input)
 
 
-async def run_codex(tmp_path, directory):
+def user_inputs(request, thread, turn_id):
+    """Extract only user text from the exact CLI request being witnessed."""
+    meta = request.get("client_metadata", {})
+    if meta.get("thread_id") != thread or meta.get("turn_id") != turn_id:
+        return []
+    return [
+        part["text"]
+        for item in request["input"]
+        if item.get("type") == "message" and item.get("role") == "user"
+        for part in item["content"]
+        if part.get("type") == "input_text"
+    ]
+
+
+async def run_codex(tmp_path, directory, inspect_input):
     codex = shutil.which("codex")
     assert codex, "Install codex before opting into the CLI test"
-    started, release = asyncio.Event(), asyncio.Event()
+    requests = asyncio.Queue()
+    closing = asyncio.Event()
 
     async def responses(reader, writer):
-        # Hold the first model request open so an intervention can race with it.
+        # Hold each response until the test has inspected the incoming HTTP request.
         try:
             headers = await reader.readuntil(b"\r\n\r\n")
             if not headers.startswith(b"POST /v1/responses "):
                 writer.write(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
                 return
+            body = b""
             for line in headers.lower().splitlines():
                 if line.startswith(b"content-length:"):
-                    await reader.readexactly(int(line.partition(b":")[2]))
+                    body = await reader.readexactly(int(line.partition(b":")[2]))
             writer.write(
                 b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
             )
@@ -50,8 +67,10 @@ async def run_codex(tmp_path, directory):
             rid = "resp_" + uuid4().hex
             send("response.created", response={"id": rid, "status": "in_progress"})
             await writer.drain()
-            started.set()
-            await release.wait()
+            release = asyncio.Event()
+            requests.put_nowait((json.loads(body) if inspect_input else None, release))
+            if not closing.is_set():
+                await release.wait()
             send(
                 "response.output_item.done",
                 item={
@@ -69,7 +88,15 @@ async def run_codex(tmp_path, directory):
 
     authority = Authority()
     token = new_token()
-    grant = Grant({"intervene.steer", "intervene.interrupt", "observe.status", "respond.input"})
+    grant = Grant(
+        {
+            "intervene.steer",
+            "intervene.interrupt",
+            "observe.status",
+            "observe.events",
+            "respond.input",
+        }
+    )
     async with (
         asyncio.timeout(25),
         await asyncio.start_server(responses, "127.0.0.1", 0) as http,
@@ -127,6 +154,7 @@ async def run_codex(tmp_path, directory):
             return frame["result"]
 
         pump = asyncio.create_task(read())
+        release = None
         try:
             await rpc("initialize", {"clientInfo": {"name": "o2i_test", "version": "0.2.0"}})
             proc.stdin.write(b'{"method":"initialized"}\n')
@@ -141,9 +169,8 @@ async def run_codex(tmp_path, directory):
             )
             thread = data["thread"]["id"]
             context = authority.context("scratch")
+            previous = None
             for mode in ("steer", "response", "interrupt"):
-                started.clear()
-                release.clear()
                 data = await rpc(
                     "turn/start",
                     {
@@ -151,47 +178,72 @@ async def run_codex(tmp_path, directory):
                         "input": [{"type": "text", "text": "fixture"}],
                     },
                 )
+                turn_id = data["turn"]["id"]
                 turn = CodexTurn(
                     authority,
                     thread_id=thread,
-                    turn_id=data["turn"]["id"],
+                    turn_id=turn_id,
                     context=context,
                     rpc=rpc,
                 )
-                await started.wait()
+                first, release = await requests.get()
                 ref = turn.execution.ref
+                if inspect_input and previous:
+                    # History persists across turns. Never credit a previous turn
+                    # just because the same marker reappears in a new request.
+                    old_id, old_marker = previous
+                    assert old_marker in user_inputs(first, thread, turn_id)
+                    assert not user_inputs(first, thread, old_id)
+                if mode == "interrupt":
+                    initial = await remote.interrupt(ref)
+                    receipt = await remote.wait_receipt(ref, initial["id"])
+                    release.set()
+                    assert receipt["evidence"][-1]["stage"] == "interrupted"
+                    assert (await remote.status(ref))["state"] == "interrupted"
+                    continue
+
+                # A fresh nonce generated *after* the first request excludes
+                # accidental matches with the prompt, history or a second message.
+                marker = f"fixture-{uuid4()}"
                 if mode == "response":
                     key = turn.invite("Units?", recipient=grant.subject)
-                    answer = await remote.respond(ref, key, "Celsius")
-                    initial = answer["receipt"]
-                    ack = await remote.response_receipt(ref, key, after=1, wait_ms=5000)
-                    assert ack["evidence"][-1]["stage"] in ("acknowledged", "delivered")
-                    release.set()
-                elif mode == "steer":
-                    initial = await remote.steer(ref, "fixture update")
-                    ack = await remote.receipt(ref, initial["id"], after=1, wait_ms=5000)
-                    assert ack["evidence"][-1]["stage"] in ("acknowledged", "delivered")
-                    release.set()
+                    initial = (await remote.respond(ref, key, marker))["receipt"]
+                    poll = remote.response_receipt
                 else:
-                    initial = await remote.interrupt(ref)
-                if mode == "response":
-                    receipt = initial
-                    while not receipt["closed"]:
-                        receipt = await remote.response_receipt(
-                            ref, key, after=len(receipt["evidence"]), wait_ms=5000
-                        )
-                else:
-                    receipt = await remote.wait_receipt(ref, initial["id"])
+                    initial = await remote.steer(ref, marker)
+                    key = initial["id"]
+                    poll = remote.receipt
+                assert initial["mode"] == mode and initial["execution"] == ref.wire()
+                ack = await poll(ref, key, after=1, wait_ms=5000)
+                assert ack["evidence"][-1]["stage"] in ("acknowledged", "delivered")
                 release.set()
-                stages = [e["stage"] for e in receipt["evidence"]]
-                state = (await remote.status(ref))["state"]
-                if mode in ("response", "steer"):
-                    assert "delivered" in stages and "model_visible" not in stages
-                    assert state == "completed"
-                else:
-                    assert stages[-1] == "interrupted" and state == "interrupted"
+                next_request, release = await requests.get()
+                delivered = ack
+                if ack["evidence"][-1]["stage"] == "acknowledged":
+                    delivered = await poll(ref, key, after=len(ack["evidence"]), wait_ms=5000)
+                assert delivered["evidence"][-1]["stage"] == "delivered"
+                assert not delivered["closed"]
+                if inspect_input:
+                    assert marker not in user_inputs(first, thread, turn_id)
+                    assert user_inputs(next_request, thread, turn_id).count(marker) == 1
+                    assert not user_inputs(next_request, "unrelated", turn_id)
+                    turn.execution.report(key, "model_visible")
+                    previous = turn_id, marker
+                release.set()
+                events = [event async for event in remote.events(ref)]
+                assert events[-1]["data"] == {"state": "completed"}
+                receipt = await poll(ref, key)
+                assert receipt["closed"] and receipt["id"] == key
+                assert receipt["evidence"][-1]["stage"] == (
+                    "model_visible" if inspect_input else "delivered"
+                )
+                assert marker not in str((receipt, events))
         finally:
-            release.set()
+            closing.set()
+            if release:
+                release.set()
+            while not requests.empty():
+                requests.get_nowait()[1].set()
             proc.stdin.close()
             if proc.returncode is None:
                 proc.terminate()
