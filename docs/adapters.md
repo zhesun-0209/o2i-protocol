@@ -62,6 +62,10 @@ For interruption, use `ClaudeResponse(authority, exclusive_client=client)` only 
 
 An SDK acknowledgement alone leaves the execution active. The terminal reasons `aborted_streaming` and `aborted_tools` establish interruption. An error result without explicit abort evidence maps to `failed`, including on older SDKs. A clean success maps to `completed`. The adapter omits steering because queued input can survive the response boundary.
 
+The [streaming probe](../tests/test_claude_live.py) holds the first HTTP response open, writes a second prompt with its own UUID, and only then releases the first response. On the tested versions, both prompts were echoed. The first result listed only the first UUID in `user_message_uuids`. The second prompt triggered another model request and appeared in the next result. This happened with no turn limit on the streaming client.
+
+Checking the active response before writing cannot prevent that rollover. Result UUIDs can help audit consumption after the fact. Keep both steering and nonblocking reply injection disabled on this stream unless a native operation can enforce the target at the point of effect.
+
 ## Evidence limits
 
 Neither integration infers `model_visible` from a receipt, an echo or a later tool call. An interrupted outcome confirms the observed terminal state. Other actors such as a native permission callback can also cause that outcome. Keep native approvals in the host unless it explicitly delegates a particular request.
