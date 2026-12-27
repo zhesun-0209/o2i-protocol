@@ -4,6 +4,8 @@
 
 [Specification 0.2](spec/README.md) · [Python SDK](docs/python.md) · [Codex & Claude Code](docs/adapters.md) · [JSON Schema](spec/schema.json) · [中文](docs/zh-CN.md)
 
+[Protocol guide](website/en/guide.md) · [Engineering journal and site source](website/README.md) · [Reproduction versions](website/en/source.md)
+
 What happens when an agent finishes while you're still deciding whether to stop it?
 
 O2I gives each execution a stable address. If your interrupt for **E1** arrives after **E2** has started, the host rejects it as stale. E2 keeps running. The same rule applies to steering. Another participant can follow the conversation across both executions without owning the session or starting either run.

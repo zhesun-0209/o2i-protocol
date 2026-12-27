@@ -1,5 +1,7 @@
 # O2I · Observation-to-Intervention Protocol
 
+[入门指南](../website/zh/guide.md) · [协议工程笔记](../website/README.md) · [版本与实现](../website/zh/source.md)
+
 O2I 让获授权的参与者接入一个已经开始工作的 Agent，观察执行过程，并向特定的一次执行发送指导或中断请求。
 
 如果你观察的是 E1，等你作出判断时它已经结束，E2 正在运行，针对 E1 的介入会返回 `stale`。E2 继续工作。这个约束由运行端负责保证。
