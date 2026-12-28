@@ -7,6 +7,7 @@ from html import escape
 from pathlib import Path
 
 import markdown
+from briefing import overview
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -66,7 +67,7 @@ def render(site, lang, root_lang):
 
     def document(page, title, summary, content):
         nav = {
-            "index": tr("概览", "Overview"),
+            "index": tr("总览", "Overview"),
             "guide": tr("指南", "Guide"),
             "journal": tr("博客", "Journal"),
             "source": tr("版本与代码", "Source"),
@@ -113,21 +114,8 @@ def render(site, lang, root_lang):
         return f'''<div class="lab"><div class="options" role="group" aria-label="{info["trace"]}">
         {buttons}</div><div aria-live="polite">{"".join(panels)}</div></div>'''
 
-    def graphic():
-        return f'''<figure class="plot"><canvas data-shape="{site["shape"]}" role="img"
-        aria-label="{info["alt"]}"></canvas><figcaption class="mono"><span>{info["plot"][0]}</span>
-        <span>{info["plot"][1]}</span></figcaption></figure>'''
-
-    content = f"""<section class="cover">
-    <div class="lede"><div class="eyebrow mono">{info["label"]}</div>
-    <h1>{name}</h1><h2>{info["headline"]}</h2><p>{info["subhead"]}</p>
-    <div class="actions">{link("guide.html", info["cta"], "action")}{link("#explore", info["second"], "secondary")}</div>
-    </div>{graphic()}</section>
-    <section class="block" id="explore">
-    <div class="eyebrow mono">{info["trace"]}</div><h2>{info["labtitle"]}</h2>
-    <p class="intro">{info["question"]}</p>{lab()}
-    {link(site["notes"][0] + ".html", info["more"], "textlink")}</section>
-    <section class="block">
+    content = overview(zh)
+    content += f"""<section class="block" id="notes">
     <div class="eyebrow mono">{info["type"]}</div><h2>{info["read"]}</h2>
     {list_notes(site["notes"])}</section>"""
     document("index", info["headline"], info["subhead"], content)
@@ -211,6 +199,7 @@ def publish(site):
                 "revision": site["revision"],
                 "source": site["sha"],
                 "protocol": "0.2",
+                "briefing_date": "2026-12-29",
                 "articles": site["notes"],
                 "references": site["references"],
             },

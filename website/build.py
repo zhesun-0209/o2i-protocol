@@ -13,7 +13,6 @@ if wire != "0.2" or wire not in (ROOT.parent / "spec/README.md").read_text().spl
 notes = ["late-interrupt", "receipts", "one-reply", "boundaries"]
 site = {
     "name": "O2I",
-    "shape": "relay",
     "revision": f"SDK {version} / wire {wire}",
     "sha": "2bb2758849313a2ac47aed4ac0b03fe8147683da",
     "references": {
@@ -49,15 +48,8 @@ site["texts"] = {
             ("back", "拒绝旧请求，E2 继续"),
         ],
         receipt="执行回执",
-        headline="观察进展，介入指定回合。",
+        headline="同一项任务，该停掉哪一轮？",
         subhead="Agent 已经开始工作，你仍可以查看进展、补充指令或请求停止。O2I 把每次操作绑定到指定的执行，防止迟到的指令影响下一轮。",
-        cta="运行本地示例",
-        second="查看交互过程",
-        alt="蓝色闭合线束交织成三个回环，表示可独立寻址的执行。",
-        plot=["O2I   /   Execution", "Protocol 0.2"],
-        labtitle="迟到的打断会停掉下一轮吗？",
-        question="写作 Agent 在 E1 中起草天气报告，随后进入 E2。切换下方操作，查看双进程示例的实际回执。页面使用已验证的记录，不连接模型。",
-        more="读懂跨轮竞态",
         read="协议工程笔记",
         journal="从一个可复现的交互开始，检查协议做出了什么保证，以及如何在原生 Harness 中验证它。",
         categories=dict(zip(notes, ["执行边界", "回执证据", "异步通信", "协议设计"], strict=True)),
@@ -99,13 +91,6 @@ site["texts"] = {
         receipt="Execution receipt",
         headline="Follow live work. Steer one execution.",
         subhead="Join an agent already at work. Inspect authorized events, offer guidance or request a stop. Every action keeps its original target even when the next turn starts.",
-        cta="Run the demo",
-        second="Explore the trace",
-        alt="Three intertwined loops drawn in blue, illustrating individually addressable executions.",
-        plot=["O2I   /   Execution", "Protocol 0.2"],
-        labtitle="Can a late interrupt stop the next turn?",
-        question="A writer drafts a weather report in E1 and moves on to E2. Explore the recorded results of the two-process demo. No model runs in this page.",
-        more="Examine the race",
         read="Engineering notes",
         journal="Small, reproducible exchanges that show what an adapter must prove and where the protocol's guarantees end.",
         categories=dict(
