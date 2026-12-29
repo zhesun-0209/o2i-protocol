@@ -4,10 +4,23 @@ Keep the transport, prompt history and native permissions in your application. C
 
 | Host integration | One execution | Observation | Steering | Interrupt |
 | --- | --- | --- | --- | --- |
-| Codex app-server | One identified turn | Lifecycle and item activity | With native RPC | With native RPC |
-| Claude Agent SDK for Python | One response stream | Lifecycle | Unavailable | Exclusive, single-response client only |
+| Codex app-server | One identified turn | Lifecycle, operations and activity markers | With native RPC | With native RPC |
+| Claude Agent SDK for Python | One response stream | Lifecycle and forwarded tool operations | Unavailable | Exclusive, single-response client only |
 
 Both bindings default to observation only. Capabilities and peer permissions are separate. Use a narrow [grant](../src/o2i/model.py) when exposing the authority. Do not expose the native RPC channel to the peer. Keep all binding calls on the event loop that owns the authority.
+
+## Operation evidence in 0.3
+
+Both bindings advertise `operations`. They correlate native calls using an opaque `operation_id` within one execution. A request can be denied before the tool runs. Neither binding infers `operation.started` from a proposal. A late observer may see only `operation.ended`. Duplicate notifications cannot reopen a finished operation.
+
+| Native signal | O2I event | Meaning |
+| --- | --- | --- |
+| Codex `item/started` for a mapped item | `operation.requested` | Approval may still be pending. |
+| Codex `item/completed` for that item | `operation.ended` | `completed`, `failed`, `declined` and `cancelled` map to `succeeded`, `failed`, `denied` and `cancelled`. Other or missing statuses yield `unknown`. |
+| Claude `ToolUseBlock` | `operation.requested` | The model proposed a tool call. |
+| Claude `ToolResultBlock` | `operation.ended` | An explicit `is_error=True` maps to `failed`, `False` to `succeeded`. An absent or null flag yields `unknown`. Error text alone cannot establish a denial. |
+
+An operation failure can occur inside a successful execution. Only the matching native turn or response terminal event closes the execution. The bindings omit native IDs, prompts, commands, tool arguments, file contents, results and private reasoning from public events.
 
 ## Codex
 
@@ -38,7 +51,7 @@ Subscribe to native events before binding and buffer any events that arrive whil
 
 - **Steering** sends `turn/steer` with the original `expectedTurnId` and a fresh `clientUserMessageId`. A matching result records `acknowledged`. A matching `userMessage.clientId` in an item notification for the same thread and turn records `delivered`. Identical text alone proves nothing. The echo can arrive first.
 - **Interrupt** sends `turn/interrupt` with the original thread and turn IDs. Only a matching `turn/completed` with status `interrupted` establishes that the turn stopped by interruption. A natural completion racing the request stays completed.
-- **Privacy** limits item events to `item_started` and `item_completed` activity markers. The adapter omits prompts, commands, tool results and native identifiers.
+- **Operations** map `commandExecution`, `fileChange`, `webSearch` and `mcpToolCall` to `execute`, `write`, `search` and `other`. Other items produce only `item_started` or `item_completed` activity markers.
 
 The echo check uses fields present in the Codex 0.177.3 app-server schema. With no matching echo, delivery remains unconfirmed. There is no automatic resend or fallback to the next turn.
 
@@ -52,19 +65,27 @@ To check an integration, run a bounded command in a disposable directory that wa
 
 ## Claude Code
 
-The host already owns a [Claude Agent SDK streaming client](https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode). After sending the prompt, bind its response and pass exactly that stream's [ResultMessage](https://code.claude.com/docs/en/agent-sdk/python) to the binding.
+The host already owns a [Claude Agent SDK streaming client](https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode). After sending the prompt, bind its response. Forward top-level tool blocks and that stream's [ResultMessage](https://code.claude.com/docs/en/agent-sdk/python). Skipping the blocks leaves only lifecycle evidence.
 
 ```python
-from claude_agent_sdk import ResultMessage
+import claude_agent_sdk as sdk
 from o2i import Authority
 from o2i.adapters import ClaudeResponse
 
 authority = Authority()
 binding = ClaudeResponse(authority)  # read-only
 async for message in client.receive_response():
-    if isinstance(message, ResultMessage):
+    if isinstance(message, sdk.ResultMessage):
         binding.result(message)
+    elif isinstance(message, (sdk.AssistantMessage, sdk.UserMessage)):
+        if message.parent_tool_use_id or isinstance(message.content, str):
+            continue
+        for block in message.content:
+            if isinstance(block, (sdk.ToolUseBlock, sdk.ToolResultBlock)):
+                binding.block(block)
 ```
+
+The binding matches the result's `tool_use_id` to the original call. For example, `Bash` maps to `execute`, `Read` to `read` and `Edit` to `write`. An unfamiliar tool or a result without a preceding call uses `other`.
 
 For interruption, use `ClaudeResponse(authority, exclusive_client=client)` only when the host dedicates the streaming client to this single response. The host must prevent queued prompts, automatic follow-ups and reuse of the client for another response. Claude's interrupt targets the client. Without that isolation, a delayed call could stop different work. Use the read-only binding whenever isolation is uncertain.
 
@@ -93,9 +114,34 @@ python -m pip install 'claude-agent-sdk==0.2.205'
 O2I_TEST_CLAUDE=1 python -m pytest -q tests/test_claude_live.py
 ```
 
-Verified with Codex CLI 0.177.3, Claude Code 2.1.326 and Claude Agent SDK for Python 0.2.205. These checks exercise native targeting and event handling. They do not measure model behavior.
+Verified with Claude Agent SDK for Python 0.2.205 on two combinations. These checks exercise native targeting and event handling. They do not measure model behavior.
 
-The [Codex check](../tests/test_codex_live.py) exercises both steering and invited replies in two configurations.
+| System | Python | Codex CLI | Claude Code |
+| --- | --- | --- | --- |
+| macOS | 3.11 | 0.177.3 | 2.1.326 |
+| Linux | 3.12 | 0.180.0 | 2.1.304 |
+
+### One reviewer across both harnesses
+
+With both CLIs and the SDK installed, run the two reviewer checks together.
+
+```sh
+O2I_TEST_CODEX=1 O2I_TEST_CLAUDE=1 python -m pytest -q \
+  tests/test_codex_live.py tests/test_claude_live.py -k reviewer
+```
+
+Both tests run the same [Reviewer](../src/o2i/reviewer.py) over a local O2I connection while a native response is still active.
+
+| Fixture | Expected evidence |
+| --- | --- |
+| [Codex](../tests/test_codex_live.py) executes a command that exits with code 9 | The reviewer observes failure and steers the original turn. The test verifies a matching echo and a single occurrence of the guidance in the next model request on that turn. |
+| [Claude](../tests/test_claude_live.py) runs a local MCP tool that returns `is_error=True` | The reviewer observes failure and sends a message to a maintainer's inbox. The host receives it. No intervention is recorded and the message stays out of both model requests. |
+
+The reviewer stays silent on a denial. Test denial and missing-result evidence without starting either CLI using `python -m pytest -q tests/test_adapters.py`.
+
+### Codex delivery checks
+
+The [Codex check](../tests/test_codex_live.py) exercises steering and answers to explicit questions in two configurations.
 
 - `echo-only` leaves the request body unexamined. The receipt closes at `delivered` after a matching native echo and turn completion.
 - `request-witness` generates a unique input after the first request starts. The loopback server inspects the next Responses request from the CLI. It requires the original thread and turn in `client_metadata` and exactly one matching user input. Only then does the host call `execution.report(key, "model_visible")`. The following turn includes prior history, which the check excludes using the turn ID.

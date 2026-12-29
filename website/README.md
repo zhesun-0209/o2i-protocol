@@ -1,6 +1,6 @@
 # O2I guide and engineering journal
 
-The local reader includes an interactive replay of the deterministic demo, a sequence diagram, copyable examples and a pinned source map.
+This historical 0.2 reader reproduces the original demo and engineering notes independently of the current SDK. See the [current specification](../spec/README.md) and [cross-harness reviewer](../docs/reviewer.md) for 0.3.
 
 | 中文 | English |
 | --- | --- |

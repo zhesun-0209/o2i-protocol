@@ -2,11 +2,9 @@
 
 **Observe work already in progress. Intervene only when needed, on the execution you observed.**
 
-[Specification 0.2](spec/README.md) · [Python SDK](docs/python.md) · [Codex & Claude Code](docs/adapters.md) · [JSON Schema](spec/schema.json) · [中文](docs/zh-CN.md)
+[Specification 0.3](spec/README.md) · [Python SDK](docs/python.md) · [Codex & Claude Code](docs/adapters.md) · [JSON Schema](spec/schema.json) · [中文](docs/zh-CN.md)
 
-[Protocol guide](website/en/guide.md) · [Engineering journal and site source](website/README.md) · [Reproduction versions](website/en/source.md)
-
-[Design draft for the next release · Observation, messages and parallel executions](docs/architecture.md)
+[Cross-harness reviewer](docs/reviewer.md) · [Architecture](docs/architecture.md) · [Migration from 0.2](spec/README.md#63-upgrade-from-02) · [0.2 journal](website/README.md)
 
 One agent can check another's progress many times without sending any input. The host grants observation and intervention separately. A reviewer can read progress, a second peer can also steer, and neither needs permission to stop the work.
 
@@ -29,6 +27,12 @@ sequenceDiagram
     P->>H: Interrupt E1
     H-->>P: Stale · E2 continues
 ```
+
+## One reviewer, different runtimes
+
+The [reference reviewer](docs/reviewer.md) reads the same operation events on Codex and Claude Code. A failed operation can trigger one correction on an authorized execution. If the runtime cannot safely steer, the reviewer can instead notify a designated agent. A denied operation stays visible without generating a workaround. The CLI defaults to observation only.
+
+An inbox accepts mail for an agent, optionally restricted to one context. Receiving a message never starts work, grants a reply or silently injects text into a running turn. The recipient controls forwarding. See [agent messages](spec/README.md#62-agent-messages).
 
 ## Reply while work continues
 
@@ -69,6 +73,7 @@ Try a second implementation with the [standalone Node.js peer](examples/peer.mjs
 | **Context** | Groups executions and lets a peer follow new ones through idle periods. Each harness keeps its own memory. |
 | **Execution** | One addressable unit of work. It may contain many tool calls and model requests. |
 | **Observation** | Read authorized status, cursor-based events or explicitly published artifacts. |
+| **Message** | Deliver a note to a recipient, independently of any active execution. |
 | **Intervention** | Submit a targeted `steer` or `interrupt` and check its evidence. A retry with the same identity cannot silently start new work. |
 
 An accepted request tells you the host admitted it. A matched echo establishes delivery. Only direct evidence of inclusion in a model request warrants `model_visible`. None of these signals measures whether the model followed the advice.
@@ -89,8 +94,8 @@ turn.notify(method, params)
 
 | Reference binding | Observe | Steer | Interrupt |
 | --- | --- | --- | --- |
-| Codex app-server | Lifecycle and redacted activity | Exact turn | Exact turn |
-| Claude Agent SDK | Response lifecycle | Unsupported | Exclusive single-response client only |
+| Codex app-server | Lifecycle, operations and redacted activity | Exact turn | Exact turn |
+| Claude Agent SDK | Lifecycle and forwarded tool operations | Unsupported | Exclusive single-response client only |
 | Custom harness | Host-selected events | Opt in | Opt in |
 
 [Binding instructions and native CLI tests](docs/adapters.md) · [Adapter design and compatibility](docs/compatibility.md) · [Grant and connect](docs/python.md)
@@ -110,6 +115,6 @@ python -m pip install -e '.[test]'
 python -m pytest -q
 ```
 
-**Scope of 0.2.** The reference host keeps state in memory. Reconnects to a running authority preserve receipts. A fresh process uses a fresh namespace. Starting work, durable recovery, memory synchronization, orchestration and evaluation remain with the application. Review the [deployment limits](SECURITY.md) before connecting external peers.
+**Scope of 0.3.** Upgrade both peers together. The reference host keeps state in memory. Reconnects to a running authority preserve receipts. A fresh process uses a fresh namespace. Starting work, durable recovery, memory synchronization, orchestration and evaluation remain with the application. Review the [deployment limits](SECURITY.md) before connecting external peers.
 
 [MIT license](LICENSE) · [Contributing](CONTRIBUTING.md)

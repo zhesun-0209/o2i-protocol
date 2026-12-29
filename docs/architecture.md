@@ -1,6 +1,6 @@
 # Who receives a message, and which execution may it change?
 
-**Design draft.** The [0.2 specification](../spec/README.md) defines execution events, responses and targeted interventions. Agent messaging and the common operation events below are proposals. This draft leaves the wire format unchanged.
+[O2I 0.3](../spec/README.md) separates observation, agent mail and execution control. The [Python guide](python.md) shows how to use them. The [reviewer](reviewer.md) applies the same decision logic across harnesses.
 
 ## Three decisions
 
@@ -29,11 +29,11 @@ flowchart LR
 
 ## Delivery belongs to the recipient
 
-The receiving authority manages a logical inbox for its agent. The SDK can provide a local queue or use a host mailbox. Storage, retention, notifications and model wake-up stay with the host. Messaging is optional. The inbox needs no resource ID.
+The receiving authority opts an agent into messaging. The Python SDK keeps a private, in-memory inbox for each enabled agent and context pair. Only the host decides when to read, notify or wake a model. The inbox needs no resource ID.
 
 - **Recipient.** Address the full agent reference. Isolate tenants. Authenticate the sender independently of any claimed identity.
-- **Scope.** A recipient can restrict mail to a local context. Enforce that scope on both read and forwarding. Unscoped mail stays private and unassigned. Omitting a context cannot widen a restricted sender's access.
-- **Subject.** A message may mention work at another authority. This reference grants no access, triggers no fetch and selects no execution.
+- **Scope.** A context selects an exact inbox partition. Unscoped mail requires separate permission and can only be forwarded to an execution with no context.
+- **Content.** Mentioning work in a message grants no access, triggers no fetch and selects no execution.
 
 An inbox acknowledgement confirms host acceptance only. It grants no reply rights and reveals no private execution IDs. The recipient can read permitted mail on demand.
 
@@ -42,29 +42,29 @@ An inbox acknowledgement confirms host acceptance only. It grants no reply right
 | Situation | Receiver behavior |
 | --- | --- |
 | Zero, one or several candidates | Keep the message available. Never select by recency, idleness or candidate count. |
-| Recipient selects E1 or registers a rule specific to E1 | Check recipient, scope, original sender's [steering authority](../spec/README.md#5-intervention) and native support. Recheck E1 at the point of effect. Inbox access or a subscription alone cannot authorize injection. |
+| Recipient selects E1 explicitly | Check the agent, context and sender's original and current [steering grants](../spec/README.md#5-intervention). The adapter must enforce E1 at the point of effect. Inbox access or a subscription alone cannot authorize injection. |
 | An answer to an outstanding request | Validate the original execution and request ID through [`requests.respond`](../spec/README.md#61-requests-and-responses). A message referencing a question carries no such permission. |
 | E1 ends before dispatch | Expire the action. Never start or select E2 as a fallback. |
-| Outcome is ambiguous | Query the receipt or retry the identical O2I submission with its original ID. Never repeat the native write directly. |
+| Outcome is ambiguous | Inspect the receipt or repeat the identical O2I submission with its original ID. Never repeat the native write directly. |
 
-Record message acceptance and intervention separately. For automatic forwarding, atomically bind the authenticated sender, recipient and message ID to one execution and intervention ID before dispatch. Reject conflicting retries. O2I 0.2 deduplicates per execution, so reusing the ID on E2 would allow a second dispatch. Stop automatic retries if the binding is lost.
+The SDK records message acceptance separately from intervention. The first authorized forward binds the authenticated sender, recipient and message ID to one execution and intervention ID before dispatch. Reusing a message ID across different contexts for that recipient conflicts. This binding prevents two consumers from steering different executions with the same message. Stop retries if the binding is lost.
 
 ## What an observer can rely on
 
 Start with the execution status and cursor, then follow changes. Request earlier events while retained. Report gaps explicitly. A cursor orders published facts within one execution and authorized view. It cannot establish causality or guarantee that earlier advice still applies.
 
-Use the existing event envelope to test a small optional vocabulary. An operation is an activity inside an execution with an opaque correlation ID, never a steering target.
+The host declares the optional `operations` and `progress` observation families per execution. An operation is an activity inside that execution. Its opaque ID correlates events. Steering still targets the execution.
 
 | Event | Evidence required |
 | --- | --- |
 | `operation.requested` | A call or action was proposed. |
 | `operation.started` | The runtime confirmed execution began. |
-| `operation.ended` | The operation ended. Its outcome may be success, failure, denial, cancellation or unknown. |
+| `operation.ended` | The operation ended. Its outcome is `succeeded`, `failed`, `denied`, `cancelled` or `unknown`. |
 | `progress.updated` | The agent publicly reported a plan, progress or conclusion. The claim remains unverified. |
 
-Publish only witnessed stages. A denied operation can end without starting. A late observer may see only a result. Distinguish concurrent attempts when the runtime can identify them. Keep hidden retries within the logical call. Use broad categories such as read, search, write, execute, interact, delegate or other. Let adapters supply domain-specific refinements. Silence alone proves neither success nor inactivity.
+Publish only witnessed stages. A denied operation can end without starting. A late observer may see only a result. Distinguish concurrent attempts when the runtime can identify them. Keep hidden retries within the logical call. Use the standard categories `read`, `search`, `write`, `execute`, `interact`, `delegate` or `other`. Adapters can publish domain-specific information in separate custom events.
 
-Every 0.2 event reader of an execution sees the same published data. Include only facts safe for all of them. Artifact access covers all published artifacts of that execution. Keep restricted details at the host unless separately authorized. Never filter individual rows while reusing a shared contiguous cursor.
+Event readers share one published stream per execution. Requests, mail and artifacts have independent access checks. Read them separately and review the [deployment boundaries](../SECURITY.md).
 
 ## Test the boundary before expanding the protocol
 

@@ -18,6 +18,8 @@ o2i demo
 
 The TLS tests use the OpenSSL CLI. The independent [JavaScript peer](examples/peer.mjs) uses Node.js 22+. The [native CLI tests](docs/adapters.md#reproduce-the-integration-checks) are opt-in and use local response fixtures. Do not commit transcripts, credentials, native agent configuration or session recordings.
 
+For release checks, run the Conformance workflow manually to include pinned Codex and Claude CLI probes on Python 3.12. Ordinary pushes and pull requests keep native clients optional. Run the same probes against candidate versions before updating pins. Record any changes in target binding, evidence and operation outcomes in the adapter guide.
+
 Keep wire changes aligned across [the specification](spec/README.md), [schema](spec/schema.json), [vectors](spec/vectors.json) and tests. The Python implementation is one binding. Other implementations can use different internals.
 
 Contributions are provided under the project's [MIT license](LICENSE).

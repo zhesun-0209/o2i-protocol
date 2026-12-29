@@ -2,6 +2,7 @@ name: Conformance
 on:
   push:
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -24,5 +25,15 @@ jobs:
           node-version: "22"
       - run: python -m pip install '.[test]'
       - run: ruff check
+      - run: ruff format --check
       - run: python -m pytest -q
       - run: o2i demo
+      - name: Check pinned native clients against loopback fixtures
+        if: github.event_name == 'workflow_dispatch' && matrix.python == '3.12'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/o2i-clients" @openai/codex@0.180.0 @anthropic-ai/claude-code@2.1.304
+          export PATH="$RUNNER_TEMP/o2i-clients/node_modules/.bin:$PATH"
+          python -m pip install 'claude-agent-sdk==0.2.205'
+          codex --version
+          claude --version
+          O2I_TEST_CODEX=1 O2I_TEST_CLAUDE=1 python -m pytest -v tests/test_codex_live.py tests/test_claude_live.py

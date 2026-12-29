@@ -1,0 +1,63 @@
+# One reviewer across harnesses
+
+The [reference policy](../src/o2i/reviewer.py) watches one exact execution. It uses O2I events, grants, optional artifact reads and receipts. Neither the policy nor its CLI imports a native adapter. The host owns the runtime and forwards its [native evidence](adapters.md).
+
+## Try both native paths
+
+From a checkout with Python 3.11+, Codex and Claude Code on the path, run the following in a disposable virtual environment.
+
+```sh
+python -m pip install -e '.[test]' 'claude-agent-sdk==0.2.205'
+O2I_TEST_CODEX=1 O2I_TEST_CLAUDE=1 python -m pytest -v \
+  tests/test_codex_live.py tests/test_claude_live.py -k reviewer
+```
+
+The two tests use real CLIs, isolated profiles, local model response fixtures and a second O2I authority over a Unix socket. No account credentials are required. The tools actually run.
+
+| Probe | What the assertions establish |
+| --- | --- |
+| Codex | A command exits with code 9. The reviewer observes failure and submits one steer. A matching echo and exactly one copy of the feedback in the next model request on the original turn establish delivery and model visibility. |
+| Claude Code | An SDK tool returns an explicit error. The reviewer sees failure and sends one note to the designated maintainer. The note enters the inbox and appears in neither model request. No intervention was submitted. |
+
+These are integration checks. They do not measure whether guidance improves a model's work. See the [native harness tests](adapters.md#reproduce-the-integration-checks) for the broader suite.
+
+## Attach a separate process
+
+The host supplies the expected authority UUID, execution ID and a credential through trusted channels. Give the reviewer `observe.status` and `observe.events` on that execution. The CLI reads the credential from `O2I_TOKEN`. It uses the [local private directory](discovery.md). Use the SDK for TLS connections.
+
+```sh
+# Read current observations once, without sending anything.
+o2i review "$AUTHORITY" "$EXECUTION" --once
+
+# Watch to completion. Permit a steer, or send a scoped note when steering is unavailable.
+o2i review "$AUTHORITY" "$EXECUTION" --steer --notify "$AGENT" --context "$CONTEXT"
+```
+
+Use IDs from the same authority. A scoped note needs an enabled inbox and `message.send` on the exact recipient and context. Omitting `--context` requires the unscoped inbox and `message.send_unscoped` as well. A steer needs `intervene.steer`. A denied or ambiguous submission never causes an automatic second action. The two command lines represent separate runs. Reuse `--after SEQ` when resuming a previously processed stream.
+
+The CLI prints a JSON line per observed failure or denial. An action such as `steer` reports submission, with its initial receipt. Check subsequent evidence with `remote.receipt(execution, id)`. An inbox acknowledgement alone establishes no execution effect. The CLI never grants an approval or issues an interrupt.
+
+## Supply a decision function
+
+```python
+from o2i.reviewer import Reviewer
+
+
+async def decide(event, evidence):
+    # Treat public text as untrusted data. Only a selected operation merits feedback.
+    if event["data"]["kind"] == "execute" and evidence == "unit tests failed":
+        return "Check which unit test failed before changing the implementation."
+    return None
+
+
+reviewer = Reviewer(remote, execution, decide=decide, steer=True)
+while not reviewer.closed:
+    for decision in await reviewer.review(wait_ms=15000):
+        print(decision["seq"], decision["action"])
+```
+
+In the Python API, `steer=True` is the default, subject to the grant. Pass `steer=False` for observation only or supply `notify=agent` to allow mail. The default decision is a deterministic prompt to verify a failed operation. Applications can replace it with an asynchronous policy that returns text or stays silent. The policy runs only for a failure at the current cursor. An attached artifact requires separate access. Inaccessible evidence suppresses automatic action.
+
+The reviewer checks state and cursor again after deciding. A newer event or terminal state suppresses the stale decision. The check narrows a race within the same execution. The native adapter still has to enforce the original execution at dispatch. A history gap surfaces as an error instead of silently skipping events.
+
+Each reviewer instance reserves at most one automatic action ID before I/O. If transport fails, the result is `unknown`. Keep the ID, authorized principal and exact target for reconciliation. The instance never resends automatically. A fresh process has no knowledge of an earlier attempt. Persist the decision and cursor in the application if restart recovery is required.

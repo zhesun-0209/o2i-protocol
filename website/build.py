@@ -1,22 +1,23 @@
 """Build from this folder with Python 3.11+ and Markdown 3.9."""
 
-import tomllib
 from pathlib import Path
 
 from kit.render import publish
 
 ROOT = Path(__file__).resolve().parent
-version = tomllib.loads((ROOT.parent / "pyproject.toml").read_text())["project"]["version"]
+# This offline journal reproduces its own release and engineering snapshot.
+version = "0.2.0"
 wire = ".".join(version.split(".")[:2])
-if wire != "0.2" or wire not in (ROOT.parent / "spec/README.md").read_text().splitlines()[0]:
-    raise SystemExit("Review protocol examples before changing the wire version.")
+for language in ("zh", "en"):
+    if f"--branch v{version} " not in (ROOT / language / "guide.md").read_text(encoding="utf-8"):
+        raise SystemExit("The journal and its pinned quickstarts must use the same version.")
 notes = ["late-interrupt", "receipts", "one-reply", "boundaries"]
 site = {
     "name": "O2I",
     "revision": f"SDK {version} / wire {wire}",
     "sha": "2bb2758849313a2ac47aed4ac0b03fe8147683da",
     "references": {
-        "release": "v0.2.0",
+        "release": f"v{version}",
         "release_commit": "df71082236c463b03b0a8965303e77a9fb6464eb",
     },
     "notes": notes,
