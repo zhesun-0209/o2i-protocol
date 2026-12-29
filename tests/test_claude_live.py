@@ -13,6 +13,7 @@ import pytest
 
 from o2i import Authority, Grant, LocalDirectory, connect_local, new_token, serve_local
 from o2i.adapters import ClaudeResponse
+from o2i.reviewer import Reviewer
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("O2I_TEST_CLAUDE") != "1",
@@ -21,7 +22,7 @@ pytestmark = pytest.mark.skipif(
 
 
 @asynccontextmanager
-async def loopback_client(tmp_path, *, max_turns=1, first_tool=None, **options):
+async def loopback_client(tmp_path, *, max_turns=1, first_tool=None, followup=None, **options):
     from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 
     cli = shutil.which("claude")
@@ -66,6 +67,8 @@ async def loopback_client(tmp_path, *, max_turns=1, first_tool=None, **options):
             await writer.drain()
             started.set()
             await release.wait()
+            if not tool and followup is not None:
+                await followup.wait()
             delta = (
                 {"type": "input_json_delta", "partial_json": "{}"}
                 if tool
@@ -126,6 +129,8 @@ async def loopback_client(tmp_path, *, max_turns=1, first_tool=None, **options):
                     yield client, started, release, inputs
                 finally:
                     release.set()
+                    if followup is not None:
+                        followup.set()
 
 
 @pytest.mark.parametrize("interrupt", [False, True])
@@ -171,6 +176,82 @@ async def prompt(uid):
         "message": {"role": "user", "content": f"fixture-{uid}"},
         "parent_tool_use_id": None,
     }
+
+
+async def test_claude_reviewer_on_failed_tool(tmp_path):
+    import claude_agent_sdk as sdk
+
+    name = "mcp__fixture__fail"
+    call_id, marker = "toolu_" + uuid4().hex, "private-" + uuid4().hex
+    calls = []
+
+    @sdk.tool("fail", "Fail once", {})
+    async def fail(_):
+        calls.append(True)
+        return {"is_error": True, "content": [{"type": "text", "text": marker}]}
+
+    owner = Authority()
+    recipient = owner.agent("maintainer")
+    box = owner.inbox(recipient)
+    binding = ClaudeResponse(owner)
+    ref = binding.execution.ref
+    # The peer is authorized to steer, but this native stream cannot target a turn.
+    grant = Grant(
+        {
+            "observe.status",
+            "observe.events",
+            "intervene.steer",
+            "message.send",
+            "message.send_unscoped",
+        },
+        resources={ref, recipient},
+    )
+    followup = asyncio.Event()
+    token = new_token()
+    with TemporaryDirectory(dir="/tmp") as path:
+        directory = LocalDirectory(path)
+        async with (
+            loopback_client(
+                tmp_path,
+                max_turns=2,
+                first_tool={"type": "tool_use", "id": call_id, "name": name, "input": {}},
+                followup=followup,
+                mcp_servers={"fixture": sdk.create_sdk_mcp_server("fixture", tools=[fail])},
+                strict_mcp_config=True,
+                permission_mode="dontAsk",
+                allowed_tools=[name],
+            ) as (client, _, release, inputs),
+            serve_local(owner, {token: grant}, directory=directory),
+            connect_local(Authority(), owner.id, token, directory=directory) as remote,
+        ):
+            reviewer = Reviewer(remote, ref, notify=recipient)
+            await client.query("fixture")
+            release.set()
+            async for message in client.receive_response():
+                if isinstance(message, sdk.ResultMessage):
+                    binding.result(message)
+                elif (
+                    isinstance(message, (sdk.AssistantMessage, sdk.UserMessage))
+                    and not message.parent_tool_use_id
+                ):
+                    for block in message.content:
+                        if isinstance(block, (sdk.ToolUseBlock, sdk.ToolResultBlock)):
+                            binding.block(block)
+                        if isinstance(block, sdk.ToolResultBlock) and block.tool_use_id == call_id:
+                            assert calls == [True] and block.is_error is True
+                            (decision,) = await reviewer.review()
+                            assert decision["action"] == "message"
+                            letter = await box.receive()
+                            assert letter.id == decision["id"]
+                            assert not binding.execution.receipts
+                            followup.set()
+            assert followup.is_set() and len(inputs) == 2
+            assert marker in json.dumps(inputs[1])
+            assert letter.text not in json.dumps(inputs)
+            assert binding.execution.state == "completed"
+            events = [event async for event in remote.events(ref)]
+            assert all(secret not in str(events) for secret in (name, marker, call_id))
+            assert await reviewer.review() == []
 
 
 async def test_queued_input_can_outlive_the_response(tmp_path):

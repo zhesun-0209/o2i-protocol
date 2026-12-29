@@ -4,6 +4,19 @@ from typing import Protocol
 
 from ..model import Ref
 from ..runtime import Authority, Execution
+from ._operations import Operations
+
+_KINDS = {
+    "Read": "read",
+    "Glob": "search",
+    "Grep": "search",
+    "WebSearch": "search",
+    "WebFetch": "read",
+    "Bash": "execute",
+    "Edit": "write",
+    "Write": "write",
+    "Agent": "delegate",
+}
 
 
 class _StreamingClient(Protocol):
@@ -32,7 +45,21 @@ class ClaudeResponse:
             context,
             handler=self._interrupt if exclusive_client is not None else None,
             modes=("interrupt",) if exclusive_client is not None else (),
+            observations=("operations",),
         )
+        self._operations = Operations(self.execution)
+
+    def block(self, block) -> None:
+        """Forward top-level ToolUseBlock and ToolResultBlock from this response only."""
+        if self.execution.state != "active":
+            return
+        # Recognize the SDK's block types without making the SDK a dependency.
+        if type(block).__name__ == "ToolUseBlock":
+            self._operations.request(block.id, _KINDS.get(block.name, "other"))
+        elif type(block).__name__ == "ToolResultBlock":
+            flag = getattr(block, "is_error", None)
+            outcome = "failed" if flag is True else "succeeded" if flag is False else "unknown"
+            self._operations.end(block.tool_use_id, outcome)
 
     async def _interrupt(
         self, execution: Execution, intervention_id: str, mode: str, text: str | None
@@ -58,4 +85,5 @@ class ClaudeResponse:
         else:
             state = "failed"
         self.execution.finish(state)
+        self._operations.clear()
         self._client = None

@@ -1,6 +1,7 @@
 """Harness boundary checks using injected RPC and SDK objects."""
 
 import asyncio
+from collections import namedtuple
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -238,3 +239,85 @@ async def test_claude_result_before_dispatch_leaves_session_untouched():
     binding.result(SimpleNamespace(subtype="success", is_error=False))
     await asyncio.sleep(0)
     assert evidence(receipt) == ["accepted", "stale"] and not calls
+
+
+def operations(binding):
+    return [
+        (row["type"], row["data"])
+        for row in binding.execution.events
+        if row["type"].startswith("operation.")
+    ]
+
+
+@pytest.mark.parametrize(
+    "status,outcome",
+    [
+        ("completed", "succeeded"),
+        ("failed", "failed"),
+        ("declined", "denied"),
+        ("cancelled", "cancelled"),
+        (None, "unknown"),
+        ("future_status", "unknown"),
+    ],
+)
+def test_codex_command_outcome_is_independent_of_item_completion(status, outcome):
+    b = CodexTurn(Authority(), thread_id="thread", turn_id="turn")
+    command = dict(id="secret-id", type="commandExecution", command="secret-cmd", cwd="secret-dir")
+    frame = dict(threadId="thread", turnId="turn", item=command)
+    b.notify("item/started", dict(frame, turnId="previous"))
+    b.notify("item/started", dict(frame, threadId="other"))
+    assert not operations(b)
+    for _ in range(2):
+        b.notify("item/started", frame)
+    command.update(status=status, aggregatedOutput="secret-output")
+    for _ in range(2):
+        b.notify("item/completed", frame)
+    b.notify("item/started", frame)
+    (first, request), (last, result) = operations(b)
+    assert (first, last) == ("operation.requested", "operation.ended")
+    assert request["kind"] == "execute"
+    assert result == dict(request, outcome=outcome)
+    assert "secret" not in str(b.execution.events)
+
+
+def test_codex_late_attach_does_not_invent_requests():
+    b = CodexTurn(Authority(), thread_id="thread", turn_id="turn")
+    frame = dict(threadId="thread", turnId="turn")
+    b.notify("item/completed", dict(frame, item={"type": "fileChange"}))
+    b.notify("item/completed", dict(frame, item={"type": "fileChange", "id": "private"}))
+    ((event, result),) = operations(b)
+    assert event == "operation.ended" and result["kind"] == "write"
+    assert result["outcome"] == "unknown"
+    assert "private" not in str(result)
+
+
+ToolUseBlock = namedtuple("ToolUseBlock", "id name input")
+ToolResultBlock = namedtuple("ToolResultBlock", "tool_use_id content is_error")
+
+
+def test_claude_correlates_parallel_calls_and_ignores_replay():
+    binding = ClaudeResponse(Authority())
+    first = ToolUseBlock("private-1", "Read", "private-input")
+    second = ToolUseBlock("private-2", "Bash", "private-input")
+    a = ToolResultBlock(first.id, "private error", False)
+    b = ToolResultBlock(second.id, "private success", True)
+    for block in (first, first, second, b, b, a, first):
+        binding.block(block)
+    (_, read), (_, command), (_, command_end), (_, read_end) = operations(binding)
+    assert read["operation_id"] != command["operation_id"]
+    assert read["kind"] == "read" and command["kind"] == "execute"
+    assert command_end == dict(command, outcome="failed")
+    assert read_end == dict(read, outcome="succeeded")
+    assert "private" not in str(binding.execution.events)
+
+
+def test_claude_no_guess_on_missing_status_or_unmatched_result():
+    b = ClaudeResponse(Authority())
+    b.block(ToolResultBlock("private-id", "ran successfully", None))
+    b.block(SimpleNamespace(text="private"))
+    b.result(SimpleNamespace(subtype="success", is_error=False))
+    b.block(ToolUseBlock("later", "Read", "private"))
+    ((event, result),) = operations(b)
+    assert event == "operation.ended"
+    assert result["kind"] == "other" and result["outcome"] == "unknown"
+    assert "private" not in str(b.execution.events)

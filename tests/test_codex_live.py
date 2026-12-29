@@ -12,6 +12,7 @@ import pytest
 
 from o2i import Authority, Grant, LocalDirectory, connect_local, new_token, serve_local
 from o2i.adapters import CodexTurn
+from o2i.reviewer import Reviewer
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("O2I_TEST_CODEX") != "1",
@@ -23,6 +24,11 @@ pytestmark = pytest.mark.skipif(
 async def test_codex_native_steer_and_interrupt(tmp_path, inspect_input):
     with TemporaryDirectory(dir="/tmp") as path:
         await run_codex(tmp_path, LocalDirectory(path), inspect_input)
+
+
+async def test_codex_reviewer_on_failed_command(tmp_path):
+    with TemporaryDirectory(dir="/tmp") as path:
+        await run_codex(tmp_path, LocalDirectory(path), inspect_input=True, review=True)
 
 
 def user_inputs(request, thread, turn_id):
@@ -39,13 +45,17 @@ def user_inputs(request, thread, turn_id):
     ]
 
 
-async def run_codex(tmp_path, directory, inspect_input):
+async def run_codex(tmp_path, directory, inspect_input, *, review=False):
     codex = shutil.which("codex")
     assert codex, "Install codex before opting into the CLI test"
     requests = asyncio.Queue()
     closing = asyncio.Event()
+    command = "printf o2i-failure-marker; exit 9"
+    tool_call = "call_" + uuid4().hex
+    offer_tool = review
 
     async def responses(reader, writer):
+        nonlocal offer_tool
         # Hold each response until the test has inspected the incoming HTTP request.
         try:
             headers = await reader.readuntil(b"\r\n\r\n")
@@ -71,15 +81,23 @@ async def run_codex(tmp_path, directory, inspect_input):
             requests.put_nowait((json.loads(body) if inspect_input else None, release))
             if not closing.is_set():
                 await release.wait()
-            send(
-                "response.output_item.done",
-                item={
+            if offer_tool:
+                offer_tool = False
+                item = {
+                    "type": "function_call",
+                    "id": "fc_" + rid,
+                    "name": "exec_command",
+                    "call_id": tool_call,
+                    "arguments": json.dumps({"cmd": command, "login": False}),
+                }
+            else:
+                item = {
                     "id": "msg_" + rid,
                     "type": "message",
                     "role": "assistant",
                     "content": [{"type": "output_text", "text": "fixture"}],
-                },
-            )
+                }
+            send("response.output_item.done", item=item)
             send("response.completed", response={"id": rid, "status": "completed"})
         except (ConnectionError, asyncio.IncompleteReadError):
             pass  # An interrupt may already have closed the HTTP stream.
@@ -104,10 +122,13 @@ async def run_codex(tmp_path, directory, inspect_input):
         connect_local(Authority(), authority.id, token, directory=directory) as remote,
     ):
         port = http.sockets[0].getsockname()[1]
+        # Linux Codex will not create its helper executables under TMPDIR.
+        scratch = tmp_path / "scratch"
+        scratch.mkdir()
         env = {
             "HOME": str(tmp_path),
             "CODEX_HOME": str(tmp_path),
-            "TMPDIR": str(tmp_path),
+            "TMPDIR": str(scratch),
             "PATH": os.environ["PATH"],
             "NO_PROXY": "localhost,127.0.0.1",
             "HTTP_PROXY": "http://127.0.0.1:1",
@@ -135,6 +156,7 @@ async def run_codex(tmp_path, directory, inspect_input):
         )
         waiting = {}
         turn = None
+        command_exits = []
 
         async def read():
             async for line in proc.stdout:
@@ -142,7 +164,14 @@ async def run_codex(tmp_path, directory, inspect_input):
                 if "id" in frame:
                     waiting.pop(frame["id"]).set_result(frame)
                 elif turn is not None:
-                    turn.notify(frame["method"], frame.get("params", {}))
+                    params = frame.get("params", {})
+                    if frame["method"] == "item/completed":
+                        item = params["item"]
+                        if item["type"] == "commandExecution":
+                            command_exits.append(
+                                (params["threadId"], params["turnId"], item.get("exitCode"))
+                            )
+                    turn.notify(frame["method"], params)
 
         async def rpc(method, params):
             key = str(uuid4())
@@ -156,7 +185,7 @@ async def run_codex(tmp_path, directory, inspect_input):
         pump = asyncio.create_task(read())
         release = None
         try:
-            await rpc("initialize", {"clientInfo": {"name": "o2i_test", "version": "0.2.0"}})
+            await rpc("initialize", {"clientInfo": {"name": "o2i_test", "version": "0.3.0"}})
             proc.stdin.write(b'{"method":"initialized"}\n')
             data = await rpc(
                 "thread/start",
@@ -170,7 +199,7 @@ async def run_codex(tmp_path, directory, inspect_input):
             thread = data["thread"]["id"]
             context = authority.context("scratch")
             previous = None
-            for mode in ("steer", "response", "interrupt"):
+            for mode in ("review",) if review else ("steer", "response", "interrupt"):
                 data = await rpc(
                     "turn/start",
                     {
@@ -205,7 +234,33 @@ async def run_codex(tmp_path, directory, inspect_input):
                 # A fresh nonce generated *after* the first request excludes
                 # accidental matches with the prompt, history or a second message.
                 marker = f"fixture-{uuid4()}"
-                if mode == "response":
+                if mode == "review":
+                    assert any(t.get("name") == "exec_command" for t in first["tools"])
+                    release.set()
+                    first, release = await requests.get()
+                    assert any(
+                        p.get("type") == "function_call_output"
+                        and p.get("call_id") == tool_call
+                        and "o2i-failure-marker" in json.dumps(p["output"])
+                        for p in first["input"]
+                    )
+                    # The CLI has returned a tool result. Its next model request
+                    # stays open while a separate O2I peer inspects this execution.
+                    reviewer = Reviewer(remote, ref)
+                    async for event in remote.events(ref):
+                        if event["type"] == "operation.ended":
+                            break
+                    assert command_exits == [(thread, turn_id, 9)]
+                    assert event["data"]["outcome"] == "failed"
+                    (decision,) = await reviewer.review()
+                    assert decision["action"] == "steer"
+                    assert decision["operation_id"] == event["data"]["operation_id"]
+                    key = decision["id"]
+                    marker = turn.execution.receipts[key].text
+                    poll = remote.receipt
+                    initial = await poll(ref, key)
+                    mode = "steer"
+                elif mode == "response":
                     key = turn.invite("Units?", recipient=grant.subject)
                     initial = (await remote.respond(ref, key, marker))["receipt"]
                     poll = remote.response_receipt
@@ -238,6 +293,9 @@ async def run_codex(tmp_path, directory, inspect_input):
                     "model_visible" if inspect_input else "delivered"
                 )
                 assert marker not in str((receipt, events))
+                if review:
+                    assert tool_call not in str(events) and "o2i-failure-marker" not in str(events)
+                    assert await reviewer.review() == []
         finally:
             closing.set()
             if release:

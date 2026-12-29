@@ -5,8 +5,22 @@ from uuid import uuid4
 
 from ..model import Ref
 from ..runtime import Authority, Execution
+from ._operations import Operations
 
 RPC = Callable[[str, dict], Awaitable[dict]]
+
+_KINDS = {
+    "commandExecution": "execute",
+    "fileChange": "write",
+    "webSearch": "search",
+    "mcpToolCall": "other",
+}
+_OUTCOMES = {
+    "completed": "succeeded",
+    "failed": "failed",
+    "declined": "denied",
+    "cancelled": "cancelled",
+}
 
 
 class CodexTurn:
@@ -33,7 +47,9 @@ class CodexTurn:
             context,
             handler=self._intervene if rpc is not None else None,
             modes=("steer", "interrupt") if rpc is not None else (),
+            observations=("operations",),
         )
+        self._operations = Operations(self.execution)
 
     def invite(self, prompt: str, *, recipient: str) -> str:
         """Offer one reply to an explicit message from this turn."""
@@ -96,6 +112,7 @@ class CodexTurn:
             status = turn.get("status")
             if status in ("completed", "interrupted", "failed"):
                 self._pending.clear()
+                self._operations.clear()
                 self.execution.finish(status)
             return
         if (
@@ -105,6 +122,20 @@ class CodexTurn:
             return
         item = params.get("item")
         if not isinstance(item, dict):
+            return
+        item_type = item.get("type")
+        if not isinstance(item_type, str):
+            return
+        kind = _KINDS.get(item_type)
+        if kind:
+            # An item can be announced before approval. Never infer execution
+            # from item/started or success from item/completed alone.
+            if method == "item/started":
+                self._operations.request(item.get("id"), kind)
+            else:
+                status = item.get("status")
+                outcome = _OUTCOMES.get(status, "unknown") if isinstance(status, str) else "unknown"
+                self._operations.end(item.get("id"), outcome, kind)
             return
         # A provider may echo the input before the RPC response arrives.
         if item.get("type") == "userMessage" and isinstance(item.get("clientId"), str):
