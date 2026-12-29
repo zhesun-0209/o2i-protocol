@@ -3,6 +3,8 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: '21 4 * * 1'
 permissions:
   contents: read
 jobs:
@@ -28,8 +30,19 @@ jobs:
       - run: ruff format --check
       - run: python -m pytest -q
       - run: o2i demo
+      - run: o2i check --adapter reference --json
+      - run: python -m o2i check --adapter examples.check_codex:bind --json
+      - name: Test pinned SDKs with local fixtures
+        if: matrix.python == '3.12'
+        env:
+          OPENAI_AGENTS_DISABLE_TRACING: "1"
+          LANGSMITH_TRACING: "false"
+        run: |
+          python -m pip install '.[agents,langgraph,review]' 'openai==3.76.1'
+          python -c 'import agents.testing, langgraph.graph, langgraph_sdk'
+          python -m pytest -v tests/test_agents.py tests/test_langgraph*.py
       - name: Check pinned native clients against loopback fixtures
-        if: github.event_name == 'workflow_dispatch' && matrix.python == '3.12'
+        if: contains(fromJSON('["schedule","workflow_dispatch"]'), github.event_name) && matrix.python == '3.12'
         run: |
           npm install --prefix "$RUNNER_TEMP/o2i-clients" @openai/codex@0.180.0 @anthropic-ai/claude-code@2.1.304
           export PATH="$RUNNER_TEMP/o2i-clients/node_modules/.bin:$PATH"
@@ -37,3 +50,20 @@ jobs:
           codex --version
           claude --version
           O2I_TEST_CODEX=1 O2I_TEST_CLAUDE=1 python -m pytest -v tests/test_codex_live.py tests/test_claude_live.py
+      - name: Report upstream drift without installing new releases
+        if: always() && contains(fromJSON('["schedule","workflow_dispatch"]'), github.event_name) && matrix.python == '3.12'
+        run: |
+          {
+            echo "### Pinned clients and registry versions"
+            echo '~~~'
+            npm list --prefix "$RUNNER_TEMP/o2i-clients" --depth=0
+            for pkg in @openai/codex @anthropic-ai/claude-code; do
+              echo "$pkg latest"
+              npm view "$pkg" version
+            done
+            python -m pip list | grep -E '^(openai(-agents)?|langgraph(-sdk)?|claude-agent-sdk) '
+            for pkg in openai openai-agents langgraph langgraph-sdk claude-agent-sdk; do
+              python -m pip index versions "$pkg" | sed -n '1p'
+            done
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -35,6 +35,9 @@ def main():
     parser = argparse.ArgumentParser(prog="o2i")
     parser.add_argument("--version", action="version", version=f"O2I wire {VERSION}")
     commands = parser.add_subparsers(dest="command", required=True)
+    from .check import configure, run
+
+    configure(commands.add_parser("check", help="Check an adapter or inspect a live execution"))
     commands.add_parser("demo", help="Run a two-process offline demonstration")
     discover = commands.add_parser("discover", help="List local candidates without connecting")
     discover.add_argument("--directory", help="Private runtime directory")
@@ -50,6 +53,8 @@ def main():
     review.add_argument("--after", type=int, default=0, help="Last processed event sequence")
     review.add_argument("--once", action="store_true", help="Read current events and exit")
     options = parser.parse_args()
+    if options.command == "check":
+        raise SystemExit(asyncio.run(run(options)))
     if options.command == "demo":
         from .demo import demo
 
