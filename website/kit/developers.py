@@ -57,7 +57,7 @@ def page(repo, zh):
     release = f"{repo}/releases/tag/{SDK}"
     docs = f"{repo}/blob/{SDK}/docs"
     intro = t(
-        "Follow a running agent from a separate process. Decide when to step in. Guidance for one execution can never spill into the next.",
+        "O2I lets a reviewer follow a running agent from a separate process. Steering requires its own permission and targets exactly one execution.",
         "从独立进程观察 Agent 的工作，自主决定何时介入。指导只对观察到的那次执行有效，不会误入下一轮。",
     )
     install = f"""git clone --depth 1 --branch {SDK} \\
@@ -84,6 +84,24 @@ o2i demo"""
 
     # Keep the markup and its bilingual strings together.
     # fmt: off
+    quickstart = f"""
+<section id="start"><div class="wrap start">
+  <div>
+    <div class="eyebrow">{t("01", "02")} / {t("Quickstart", "快速开始")}</div>
+    <h2>{t('Run O2I locally.', '本地运行 O2I。')}</h2>
+    <p>{t('Use Python 3.11+ on Linux or macOS. The demo runs two local processes. No model or API key required.', '需要 Linux 或 macOS 以及 Python 3.11+。两个本地进程直接通信，无需模型和 API 密钥。')}</p>
+    <p>{t('Watch the writer switch to Celsius after a steer. A late interrupt reaches the host after E1 ends. The host reports <code>stale</code> and E2 keeps running.', '写作 Agent 按指导改用摄氏度。随后，发给 E1 的打断请求在 E2 开始后才到达。')}</p>
+    <div class="links"><a href="{release}">{t('Release', '发行版')} {SDK} ↗</a><a href="{docs}/python.md">Python SDK ↗</a></div>
+  </div>
+  <div class="shell">
+    <div><span>Shell · {SDK}</span>
+      <button type="button" data-done="{t("Copied", "已复制")}" data-manual="{t("Select and copy", "请手动复制")}" aria-live="polite">{t("Copy", "复制")}</button>
+    </div>
+    <pre><code>{escape(install)}</code></pre>
+    <samp>Late E1   stale · E2 still active</samp>
+  </div>
+</div></section>
+"""
     return f"""<!doctype html>
 <html lang="{t("en", "zh-CN")}">
 <head>
@@ -93,14 +111,14 @@ o2i demo"""
 <meta name="description" content="{escape(intro)}">
 <link rel="icon" href="{root}mark.svg">
 <link rel="stylesheet" href="{root}developers.css">
-<script defer src="{root}developers.js"></script>
+{t('<link rel="stylesheet" href="home.css">', '')}<script defer src="{root}developers.js"></script>
 </head>
 <body>
 <header><div class="wrap bar">
-  <a href="index.html" class="brand"><img alt="" src="{root}mark.svg" width="36" height="36">O2I</a>
+  <a href="index.html" class="brand"><img alt="" src="{root}mark.svg" width="36" height="36">O2I{t(f"<small>{SDK}</small>", "")}</a>
   <nav>
-    <a href="#review">{t("Reviewer", "审阅演示")}</a>
-    <a href="#start">{t("Quickstart", "快速开始")}</a>
+    <a href="{t('#start', '#review')}">{t("Quickstart", "审阅演示")}</a>
+    <a href="{t('#review', '#start')}">{t("Reviewer", "快速开始")}</a>
     <a href="#adapters">{t("Adapters", "适配器")}</a>
     <a href="{repo}/blob/{SDK}/spec/README.md">{t("Spec", "协议规范")} ↗</a>
   </nav>
@@ -118,11 +136,11 @@ o2i demo"""
       <a href="#review">{t("Try the reviewer", "体验独立审阅")} →</a>
     </div>
   </div>
-  {diagram(t)}
-</section>
+  {diagram(t) if zh else (HERE / 'scope.html').read_text(encoding='utf-8').strip()}
+</section>{quickstart if not zh else ""}
 
 <section id="review"><div class="wrap">
-  <div class="eyebrow">01 / {t("Interactive example", "交互演示")}</div>
+  <div class="eyebrow">{t("02", "01")} / {t("Interactive example", "交互演示")}</div>
   <h2>{t("One reviewer, two harnesses.", "同一个审阅者，两种执行环境。")}</h2>
   <p>{t("A tool fails during execution E1. Switch the runtime or the review conditions to see what the reviewer can do.", "执行 E1 期间，一次工具调用失败了。切换运行环境或审阅条件，查看审阅者如何处理。")}</p>
   <div class="lab">
@@ -171,28 +189,11 @@ o2i demo"""
     </div>
     <noscript>{t("Enable JavaScript to switch examples.", "启用 JavaScript 以切换示例。")}</noscript>
   </div>
-  <div class="caption"><p>{t("Local illustration based on CLI tests with scripted model responses. Feedback requires explicit grants.", "本地示意，依据真实 CLI 与预设模型响应的集成测试。发送反馈需单独授权。")}</p>
-    <a href="{docs}/reviewer.md">{t("Reproduce the tests", "复现实验")} ↗</a>
+  <div class="caption"><p>{t("This example runs in your browser with scripted responses. No commands are sent.", "本地示意，依据真实 CLI 与预设模型响应的集成测试。发送反馈需单独授权。")}</p>
+    <a href="{docs}/reviewer.md">{t("Reviewer guide", "复现实验")} ↗</a>
     <a href="{docs}/field-notes.md">{t("Field notes", "实测记录")} ↗</a></div>
 </div></section>
-
-<section id="start"><div class="wrap start">
-  <div>
-    <div class="eyebrow">02 / {t("Quickstart", "快速开始")}</div>
-    <h2>{t('Run O2I locally.', '本地运行 O2I。')}</h2>
-    <p>{t('Python 3.11+ on Linux or macOS. Two local processes exchange messages without a model or an API key.', '需要 Linux 或 macOS 以及 Python 3.11+。两个本地进程直接通信，无需模型和 API 密钥。')}</p>
-    <p>{t('The writer switches to Celsius. Then a late interrupt for E1 arrives while E2 is running.', '写作 Agent 按指导改用摄氏度。随后，发给 E1 的打断请求在 E2 开始后才到达。')}</p>
-    <div class="links"><a href="{release}">{t('Release', '发行版')} {SDK} ↗</a><a href="{docs}/python.md">Python SDK ↗</a></div>
-  </div>
-  <div class="shell">
-    <div><span>Shell · {SDK}</span>
-      <button type="button" data-done="{t("Copied", "已复制")}" data-manual="{t("Select and copy", "请手动复制")}" aria-live="polite">{t("Copy", "复制")}</button>
-    </div>
-    <pre><code>{escape(install)}</code></pre>
-    <samp>Late E1   stale · E2 still active</samp>
-  </div>
-</div></section>
-
+{quickstart if zh else ""}
 <section id="adapters"><div class="wrap">
   <div class="eyebrow">03 / {t("Adapter guides", "适配器指南")}</div>
   <h2>{t("What counts as one execution?", "一次执行的边界在哪里？")}</h2>
@@ -231,5 +232,5 @@ def homepages(dist, site):
         folder.mkdir(exist_ok=True, parents=True)
         (folder / "index.html").write_text(page(site["repo"], zh), encoding="utf-8")
     (dist / "mark.svg").write_text(site["logo"], encoding="utf-8")
-    for name in ("developers.css", "developers.js"):
+    for name in ("developers.css", "developers.js", "home.css"):
         shutil.copyfile(HERE / name, dist / name)

@@ -1,6 +1,6 @@
 # O2I developer site
 
-The English and Chinese pages introduce the [protocol](../spec/README.md), show how a [reviewer](../docs/reviewer.md) can respond to the same operation failure on two different runtimes, and point to the [adapter guide](../docs/adapter-guide.md) and [checker](../docs/conformance.md). The browser example switches between local illustrations of the documented behaviors. It never connects to an agent or sends a command.
+The English and Chinese pages introduce the [protocol](../spec/README.md), show how a [reviewer](../docs/reviewer.md) can respond to the same operation failure on two different runtimes, and point to the [adapter guide](../docs/adapter-guide.md) and [checker](../docs/conformance.md). On the English home page, try **Observe**, **Message**, **Steer** and **Late steer** on the same diagram. The last choice shows why guidance for a closed execution leaves its successor untouched. The reviewer example lets you vary the runtime and review conditions. Both demonstrations run locally without connecting to an agent.
 
 | Built page | English | 中文 |
 | --- | --- | --- |

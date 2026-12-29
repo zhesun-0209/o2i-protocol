@@ -1,0 +1,59 @@
+<div class="scope">
+  <fieldset>
+    <legend>Explore what a reviewer can do</legend>
+    <label><input type="radio" name="scope" value="observe" checked><span>Observe</span></label>
+    <label><input type="radio" name="scope" value="message"><span>Message</span></label>
+    <label><input type="radio" name="scope" value="steer"><span>Steer</span></label>
+    <label><input type="radio" name="scope" value="late"><span>Late steer</span></label>
+  </fieldset>
+  <svg viewBox="0 0 480 216" aria-hidden="true" focusable="false">
+    <rect class="host" x="268" y="9" width="200" height="198" rx="15"/>
+    <text x="287" y="37">Agent host</text>
+    <g class="node">
+      <rect x="12" y="67" width="124" height="82" rx="12"/>
+      <rect x="286" y="50" width="164" height="40" rx="7" class="e1"/>
+      <rect x="286" y="101" width="164" height="40" rx="7" class="e2"/>
+      <rect x="286" y="152" width="164" height="40" rx="7" class="inbox"/>
+    </g>
+    <g text-anchor="middle">
+      <path d="M57 96q17-24 34 0-17 24-34 0Z" stroke="#9dbaff" stroke-width="2.5" fill="none"/>
+      <circle cx="74" cy="96" r="5" fill="#9dbaff"/>
+      <text x="74" y="132">Reviewer</text>
+      <g class="running">
+        <text x="368" y="76">E1 · Running</text>
+        <text x="368" y="127" fill="#b0bfde">E2 · Next</text>
+      </g>
+      <g class="late">
+        <text x="368" y="76">E1 · Ended</text>
+        <text x="368" y="127">E2 · Running</text>
+      </g>
+      <text x="368" y="178">Agent inbox</text>
+    </g>
+    <g class="route observe">
+      <path d="M285 70H211q-11 0-11 11v16q0 11-11 11h-48"/>
+      <path d="m148 101-8 7 8 7"/>
+      <text x="209" y="52">events</text>
+    </g>
+    <g class="route message">
+      <path d="M137 108h52q11 0 11 11v42q0 11 11 11h69"/>
+      <path d="m273 165 8 7-8 7"/>
+      <text x="220" y="196">note</text>
+    </g>
+    <g class="route steer">
+      <path d="M137 108h52q11 0 11-11V81q0-11 11-11h69"/>
+      <path d="m273 63 8 7-8 7"/>
+      <text x="209" y="52">guidance</text>
+    </g>
+    <g class="route late">
+      <path d="M137 108h52q11 0 11-11V81q0-11 11-11h33" stroke-dasharray="5 6"/>
+      <path d="m250 63 14 14m0-14-14 14"/>
+      <text x="209" y="52">stale</text>
+    </g>
+  </svg>
+  <div class="explanation" role="status" aria-atomic="true">
+    <p class="observe"><code>observe.events</code>The reviewer reads events from E1. This grant allows observation only. The agent keeps working.</p>
+    <p class="message"><code>message.send</code>The note reaches the agent’s inbox. E1 stays unchanged. Forwarding the note into E1 requires a separate steering grant.</p>
+    <p class="steer"><code>intervene.steer</code>With permission to steer, the reviewer sends guidance to E1. The host binds it to that execution alone.</p>
+    <p class="late"><code>-32002 · stale</code>E1 has ended. The host rejects a new steer addressed to E1. E2 keeps running without the old guidance.</p>
+  </div>
+</div>
