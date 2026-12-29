@@ -6,6 +6,8 @@
 
 [Protocol guide](website/en/guide.md) · [Engineering journal and site source](website/README.md) · [Reproduction versions](website/en/source.md)
 
+[Design draft for the next release · Observation, messages and parallel executions](docs/architecture.md)
+
 One agent can check another's progress many times without sending any input. The host grants observation and intervention separately. A reviewer can read progress, a second peer can also steer, and neither needs permission to stop the work.
 
 What happens if the agent finishes while a reviewer is deciding whether to intervene? O2I gives each execution a stable address. If a new instruction for **E1** arrives after **E2** has started, the host rejects it as stale. E2 keeps running. The reviewer can continue observing and make a fresh decision.

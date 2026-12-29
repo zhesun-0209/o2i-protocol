@@ -1,5 +1,7 @@
 # Contributing
 
+Before a protocol proposal, adapter upgrade or release, revisit the [architecture decisions and upstream comparisons](docs/architecture.md#test-the-boundary-before-expanding-the-protocol). Record which assumption changed and the smallest case that demonstrates it. Reuse the existing path when the behavior still holds.
+
 Start with the smallest reproducible exchange. For a protocol change, describe which existing wire behavior is ambiguous, propose the new requirement, and include a positive and negative example. For an adapter, identify the native boundary that prevents a late intervention from reaching later work.
 
 For a new harness or an upstream upgrade, include the [field mapping and compatibility checks](docs/compatibility.md#review-an-adapter-change) with the change. Report which runtime versions you exercised and which checks you skipped.
