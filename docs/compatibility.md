@@ -2,6 +2,19 @@
 
 An observer may join halfway through a run, check progress repeatedly and stay silent. The observer decides when to act. The host decides which actions the observer may take. O2I gives both parties a stable reference for the work in question.
 
+## Tested runtimes
+
+The SDK package and wire versions evolve separately. For SDK 0.3.1 and wire 0.3 the following table records the strongest check performed on each binding.
+
+| Binding and baseline | Execution boundary | Verification and limit |
+| --- | --- | --- |
+| Codex CLI 0.180.0 | One thread ID and turn ID pair | [Live model](field-notes.md) and deterministic CLI probes. A trusted trace verified the text in a later input to the same turn. The RPC response alone cannot establish this. |
+| Claude Code 2.1.304 and Python SDK 0.2.205 | One response stream | Live model and deterministic CLI probes. A scoped note entered the inbox. No steering. An exclusive client can request interruption. |
+| [OpenAI Agents](agents.md) 0.30.0 with openai 3.76.1 | One streamed run | Real SDK and scripted model. Input is confined to one queue. The queue itself only confirms admission. |
+| [LangGraph](langgraph.md) 1.3.6 and langgraph-sdk 0.4.17 | One graph invocation or server run | Real local graph with parallel tasks and checkpoint resume. Server cancellation tested through the real SDK with simulated HTTP responses. No hosted service tested. |
+
+The [CI workflow](../.github/workflows/ci.yml) runs the core suite on Python 3.11–3.13 and the pinned SDK tests on 3.12. Manual and weekly runs also check pinned native CLIs with local fixtures and report registry versions. Registry availability alone never upgrades these pins. For a new target, start with the [adapter guide](adapter-guide.md) and [conformance kit](conformance.md).
+
 ## When to use O2I
 
 If you own one Codex client and need to steer its current turn, the [native API](https://learn.chatgpt.com/docs/app-server) already supports `expectedTurnId`. O2I is useful when independently running peers need the same guarantees across different harnesses.

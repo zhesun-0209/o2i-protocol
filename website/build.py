@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from kit.developers import homepages
 from kit.render import publish
 
 ROOT = Path(__file__).resolve().parent
@@ -121,3 +122,4 @@ site["texts"] = {
     ),
 }
 publish(site)
+homepages(ROOT / "dist", site)

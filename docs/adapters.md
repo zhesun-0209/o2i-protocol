@@ -9,6 +9,8 @@ Keep the transport, prompt history and native permissions in your application. C
 
 Both bindings default to observation only. Capabilities and peer permissions are separate. Use a narrow [grant](../src/o2i/model.py) when exposing the authority. Do not expose the native RPC channel to the peer. Keep all binding calls on the event loop that owns the authority.
 
+For a streamed run or a graph invocation, see [OpenAI Agents SDK](agents.md) and [LangGraph](langgraph.md). See the [adapter guide](adapter-guide.md) for other runtimes.
+
 ## Operation evidence in 0.3
 
 Both bindings advertise `operations`. They correlate native calls using an opaque `operation_id` within one execution. A request can be denied before the tool runs. Neither binding infers `operation.started` from a proposal. A late observer may see only `operation.ended`. Duplicate notifications cannot reopen a finished operation.
@@ -51,7 +53,7 @@ Subscribe to native events before binding and buffer any events that arrive whil
 
 - **Steering** sends `turn/steer` with the original `expectedTurnId` and a fresh `clientUserMessageId`. A matching result records `acknowledged`. A matching `userMessage.clientId` in an item notification for the same thread and turn records `delivered`. Identical text alone proves nothing. The echo can arrive first.
 - **Interrupt** sends `turn/interrupt` with the original thread and turn IDs. Only a matching `turn/completed` with status `interrupted` establishes that the turn stopped by interruption. A natural completion racing the request stays completed.
-- **Operations** map `commandExecution`, `fileChange`, `webSearch` and `mcpToolCall` to `execute`, `write`, `search` and `other`. Other items produce only `item_started` or `item_completed` activity markers.
+- **Operations** map `commandExecution`, `fileChange`, `webSearch` and `mcpToolCall` to `execute`, `write`, `search` and `other`. A `dynamicToolCall` maps to `other`. An explicit false success flag indicates failure unless the call was declined or cancelled. Private reasoning items are omitted entirely. Other items produce only `item_started` or `item_completed` activity markers.
 
 The echo check uses fields present in the Codex 0.177.3 app-server schema. With no matching echo, delivery remains unconfirmed. There is no automatic resend or fallback to the next turn.
 

@@ -1,0 +1,141 @@
+:root {
+  --ink: #111f40;
+  --blue: #1546d9;
+  --muted: #4c5b77;
+  --teal: #027359;
+  --line: #d8dfea;
+  --pale: #f4f7fc;
+  --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font: 100%/1.5 "Helvetica Neue", Helvetica, Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+}
+* {box-sizing: border-box}
+body, h1, h2, p, pre, fieldset, legend {margin: 0; padding: 0}
+a {color: var(--blue); text-decoration: none; font-weight: 550}
+a:hover {text-decoration: underline; text-underline-offset: .2em}
+button {font: inherit; color: inherit; cursor: pointer}
+:focus-visible, input:focus-visible + span {outline: 3px solid #f98b20; outline-offset: .2rem}
+code, samp, small, .cmd, .eyebrow, .labels, legend, .shell {font-family: var(--mono)}
+.wrap {width: min(88%, 74rem); margin: auto}
+.bar, nav, .links, form, fieldset, .caption, .shell > div {display: flex; align-items: center}
+.bar, nav, .links {gap: clamp(1rem, 3vw, 2.5rem)}
+.bar {min-height: 4.6rem; font-size: .96rem}
+.bar a {color: inherit; white-space: nowrap}
+.bar a:hover {color: var(--blue)}
+.brand {display: flex; align-items: center; gap: .5rem; font-size: 1.45rem; font-weight: 700; letter-spacing: -.045em}
+.language {margin-left: auto; padding-right: 1.4rem; border-right: 1px solid var(--line)}
+header, section:not(.hero) {border-bottom: 1px solid var(--line)}
+section:not(.hero) {padding: clamp(3.5rem, 6vw, 5rem) 0}
+.hero, .start {display: grid; align-items: center; grid-template-columns: 1.12fr 1fr; gap: 4%}
+.hero {padding: clamp(3.5rem, 7vw, 6.4rem) 0}
+.eyebrow, .labels, legend {
+  font-size: .81rem; line-height: 1.55; font-weight: 600;
+  color: var(--blue); text-transform: uppercase; letter-spacing: .04em;
+}
+h1, h2 {font-weight: 600; text-wrap: balance; letter-spacing: -.05em; line-height: 1.08}
+h1 {font-size: clamp(2.6rem, 4.9vw, 4.15rem); margin: .32em 0}
+h2 {font-size: clamp(2rem, 3.85vw, 3rem); margin: .35em 0}
+:lang(zh-CN) h1 {letter-spacing: -.025em}
+:lang(zh-CN) h2 {letter-spacing: -.02em; line-height: 1.3}
+em {color: var(--blue); font-style: normal}
+p {font-size: 1.09rem; color: var(--muted); line-height: 1.65; text-wrap: pretty}
+.hero p {font-size: clamp(1.09rem, 1.4vw, 1.24rem); max-width: 31em}
+.links {margin-top: 1.65rem; flex-wrap: wrap; row-gap: .8rem}
+.primary {background: var(--blue); color: white; padding: .75rem 1.15rem; border-radius: .42rem}
+.primary:hover {background: var(--ink); text-decoration: none}
+.diagram {width: 100%; font-weight: 600; font-size: 18px; background: #f7f9ff; border-radius: 12px}
+.diagram .label, .diagram .cmd {font-size: 16px; font-weight: 500}
+.diagram .label {fill: var(--muted)}
+#review {background: var(--pale); border-top: 1px solid var(--line)}
+.lab {background: white; margin-top: 1.9rem; border: 1px solid var(--line); border-radius: .75rem}
+form {gap: 1rem; justify-content: space-between; flex-wrap: wrap; padding: 1.45rem 2rem; border-bottom: 1px solid var(--line)}
+fieldset {gap: .24rem; border: none; background: #ebeff7; border-radius: .5rem; padding: .24rem; min-width: 0}
+legend {float: left; position: absolute; clip-path: inset(50%)}
+label {position: relative; cursor: pointer}
+label input {position: absolute; inset: 0; opacity: 0; width: 100%; margin: 0; cursor: pointer}
+label span {display: block; font-size: .97rem; color: var(--muted); padding: .52rem .86rem; border-radius: .33rem; font-weight: 550}
+label:hover span {color: var(--blue)}
+label input:checked + span {color: white; background: var(--blue)}
+.trace {display: grid; grid-template-columns: .94fr 1fr 1fr; row-gap: .8rem; padding: 1.9rem 0 2.05rem}
+.labels, [data-result]:not([hidden]) {display: contents}
+.labels span, .trace .input, [data-result] > div {padding: 0 2rem}
+.labels span {position: relative}
+.labels span:not(:last-of-type)::after {
+  content: "→"; color: #7b8fb2; font: 1.5rem/1 "Helvetica Neue", sans-serif;
+  position: absolute; right: -.65rem; top: -.18rem;
+}
+[data-result] > div {border-left: 1px solid var(--line)}
+.trace code, .trace strong {font-size: 1.19rem; font-weight: 600}
+.trace strong {color: var(--teal)}
+.trace p {font-size: 1rem; margin-top: .48rem}
+.trace small {display: inline-block; margin-top: .6rem; color: #983e11; font-size: .89rem}
+.command {display: flex; justify-content: space-between; gap: .65rem 1rem; align-items: center; flex-wrap: wrap; padding: 1.15rem 2rem; font-size: .91rem; border-top: 1px solid var(--line)}
+.command code {overflow-wrap: anywhere}
+.command span {color: var(--teal)}
+.caption {gap: .5rem 1rem; justify-content: space-between; margin-top: 1.15rem; flex-wrap: wrap}
+.caption, .caption p {font-size: .94rem}
+.start {grid-template-columns: .8fr 1.2fr; gap: 6%}
+.start p + p {margin-top: .8rem}
+.shell {background: var(--ink); color: #f4f7fd; border-radius: .75rem; min-width: 0; font-size: .92rem; line-height: 1.75}
+.shell > div {border-bottom: 1px solid #3d4f71; color: #b4c7ff; justify-content: space-between; padding: .8rem 1.6rem}
+.shell button {border: 1px solid #899bc2; border-radius: .34rem; background: transparent; padding: .05rem .65rem}
+.shell button:hover {color: white; border-color: white}
+.shell pre, .shell samp {display: block; padding: 1.3rem 1.6rem; white-space: pre-wrap; overflow-wrap: anywhere}
+.shell samp {border-top: 1px solid #3d4f71; color: #8aeacf}
+table {border-collapse: collapse; text-align: left; width: 100%; margin: 1.65rem 0 0}
+th, td {padding: 1rem .6rem; border-bottom: 1px solid var(--line)}
+th:first-child {padding-left: 0}
+th:last-child, td:last-child {text-align: right; padding-right: 0; white-space: nowrap}
+thead {color: var(--muted); font-size: .92rem}
+td small {font-size: .83rem; padding: .3rem .46rem; background: var(--pale); border-radius: .25rem}
+footer .bar {justify-content: space-between; color: var(--muted); min-height: 6.7rem; font-size: .92rem}
+@media(max-width: 65rem) {
+  .hero h1 {font-size: 4.8vw}
+  form, .trace .input, .labels span, [data-result] > div, .command {padding-inline: 1.25rem}
+  label span {font-size: .91rem; padding: .5rem .64rem}
+  .trace code, .trace strong {font-size: 1.04rem}
+  .labels {font-size: .76rem}
+}
+@media(max-width: 54rem) {
+  .wrap {width: min(90%, 40rem)}
+  .hero, .start {grid-template-columns: 1fr; gap: 2rem}
+  .hero h1 {font-size: clamp(2rem, 9.45vw, 3.8rem)}
+  .diagram {max-width: 32rem; justify-self: center}
+  header .bar {flex-wrap: wrap; gap: .75rem 1rem; padding: 1rem 0 .85rem}
+  nav {order: 1; width: 100%; justify-content: space-between; gap: .4rem; font-size: .92rem}
+  .language {padding-right: 1rem}
+  form {align-items: start; flex-direction: column}
+  fieldset {width: 100%; gap: .12rem}
+  label {flex: auto; text-align: center}
+  label span {padding-inline: .42rem}
+  .trace {grid-template-columns: 1fr; padding: 1.5rem 0; row-gap: .6rem}
+  .labels span {margin-top: .6rem}
+  .labels span:first-child {grid-row: 1; margin-top: 0}
+  .labels span:nth-child(2) {grid-row: 3}
+  .labels span:last-child {grid-row: 5}
+  .labels span::after {display: none}
+  [data-result] > div {border: none}
+  .trace p {margin-top: .24rem}
+  thead {position: absolute; clip-path: inset(50%)}
+  table, tbody {display: block}
+  tr {display: grid; grid-template-columns: 1fr auto; gap: .36rem .65rem; border-bottom: 1px solid var(--line); padding: 1rem 0}
+  th, td {padding: 0; border: 0}
+  td:first-of-type, td:nth-of-type(2) {grid-column: 1/-1}
+  td:first-of-type::before {content: "Execution · "; color: var(--muted)}
+  td:nth-of-type(2) {color: var(--muted)}
+  td:last-child {grid-row: 1; grid-column: 2}
+}
+@media(max-width: 35rem) {
+  section:not(.hero), .hero {padding: 2.7rem 0}
+  .eyebrow {font-size: .75rem; letter-spacing: .01em}
+  .links {font-size: .96rem}
+  form {padding: 1rem}
+  label span {font-size: .85rem}
+  fieldset:last-child {display: grid; grid-template-columns: 1fr 1fr}
+  fieldset:last-child label:last-child {grid-column: 1/-1}
+  .shell {font-size: .84rem}
+  .shell pre, .shell samp, .shell > div {padding-inline: 1rem}
+  td small, footer .bar {font-size: .78rem}
+  footer .bar {flex-wrap: wrap; justify-content: start; padding: 1.6rem 0}
+}

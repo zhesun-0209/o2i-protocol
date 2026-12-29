@@ -37,6 +37,26 @@ Use IDs from the same authority. A scoped note needs an enabled inbox and `messa
 
 The CLI prints a JSON line per observed failure or denial. An action such as `steer` reports submission, with its initial receipt. Check subsequent evidence with `remote.receipt(execution, id)`. An inbox acknowledgement alone establishes no execution effect. The CLI never grants an approval or issues an interrupt.
 
+## Use a model for the decision
+
+The [opt-in model example](../examples/llm_reviewer.py) uses a trusted Chat Completions endpoint. Install `python -m pip install '.[review]'` in a checkout. Provision `O2I_MODEL`, `O2I_BASE_URL` (including the API prefix), `O2I_API_KEY` and the separate `O2I_TOKEN` privately. For an execution with a scoped recipient, run:
+
+```sh
+python examples/llm_reviewer.py "$AUTHORITY" "$EXECUTION" \
+  --share-evidence --steer --notify "$AGENT" --context "$CONTEXT"
+```
+
+The host must publish a reviewed excerpt before forwarding its corresponding tool result. Choose an opaque public name, remove private content and keep the excerpt under 4096 UTF-8 bytes. Bind the name to the exact native call. Never attach a file path or the raw transcript.
+
+```python
+binding.execution.publish("validation-1", approved_excerpt)
+# Codex, for the matching tool result only
+binding.notify("item/completed", params, artifact="validation-1")
+# For Claude Code use binding.block(result_block, artifact="validation-1") instead.
+```
+
+Grant `observe.artifacts` separately. The example sends the operation kind, outcome and selected excerpt to the model, so only enable sharing for a provider approved for those data. There is no inference on a missing, empty or oversized excerpt. A model chooses silence or a short correction. It cannot choose a target, mode or permission. An invalid decision or provider error stops the example without submitting a correction. Examine the [live run and limitations](field-notes.md) before enabling automatic actions.
+
 ## Supply a decision function
 
 ```python

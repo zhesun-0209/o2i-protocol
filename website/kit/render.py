@@ -11,7 +11,7 @@ from briefing import overview
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-DIST = ROOT / "dist"
+DIST = ROOT / "dist" / "0.2"
 
 
 def link(href, label, cls=""):
@@ -186,7 +186,7 @@ def render(site, lang, root_lang):
 
 
 def publish(site):
-    DIST.mkdir(exist_ok=True)
+    DIST.mkdir(parents=True, exist_ok=True)
     for name in ("paper.css", "reader.js"):
         shutil.copyfile(HERE / name, DIST / name)
     (DIST / "mark.svg").write_text(site["logo"], encoding="utf-8")

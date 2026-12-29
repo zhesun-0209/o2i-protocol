@@ -7,7 +7,7 @@ import re
 from html import escape
 from pathlib import Path
 
-DIST = Path(__file__).resolve().parents[1] / "dist"
+DIST = Path(__file__).resolve().parents[1] / "dist" / "0.2"
 
 
 def package():

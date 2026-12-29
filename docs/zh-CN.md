@@ -1,6 +1,6 @@
 # O2I · Observation-to-Intervention Protocol
 
-[0.3 规范](../spec/README.md) · [Reviewer](reviewer.md) · [架构](architecture.md) · [0.2 历史演示](../website/README.md)
+[0.3 规范](../spec/README.md) · [Reviewer](reviewer.md) · [架构](architecture.md) · [中英文开发者网站](../website/README.md) · [适配指南](adapter-guide.md)
 
 O2I 让获授权的参与者接入一个已经开始工作的 Agent，观察执行过程，并向特定的一次执行发送指导或中断请求。
 
@@ -17,6 +17,7 @@ python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install .
 o2i demo
+o2i check --adapter reference
 ```
 
 写作方先完成 68°F 的草稿，审阅方随后接入并要求改成摄氏度。写作方也能通过同一条连接向审阅方发出请求。演示最后会分别尝试中断已结束的 E1 和仍在执行的 E2。
@@ -51,9 +52,15 @@ v0.3 要求双方使用相同的协议版本。升级时请同步更新双方，
 |---|---|
 | Codex，已授权同轮指导 | 通过原回合 ID 定向发送，核对输入回显，必要时单独核对模型请求 |
 | Claude Code，未提供精确定向能力，已配置收件人 | 发到该 Agent 的收件箱，原执行继续 |
+| [OpenAI Agents SDK](agents.md)，每次运行独享输入队列 | 指导进入指定队列。确认入队后，仍需单独验证模型是否看见 |
+| [LangGraph](langgraph.md)，本地图执行 | 可观察并行节点，允许向指定收件人发信。Agent Server 可额外按线程和运行 ID 请求中断 |
 | 工具被拒绝、观察权限不足或信息已过期 | 不自动指导 |
 
 宿主用 `authority.inbox(agent, context=context)` 为特定收件人启用一个分区。收件人可以主动读信。若要向正在执行的回合注入消息，仍需检查原发送者与当前授权，并锁定唯一目标。多个并行执行不能各自投递一份，旧目标结束也不改投。详见[通信与转发](python.md)。
+
+一项[真实模型实验](field-notes.md)检验了两种含义相反的失败。同样是工具拒绝一份报告，任务可能要求修正报告，也可能要求确认校验器能正确拒绝。修复私有推理标记导致的过期误判后，两轮共 20 次运行中，8 次需要纠正时都发出了建议，8 次预期拒绝都保持沉默，4 次正常校验没有调用审阅模型。4 条 Codex 指导出现在原回合的后续模型输入中，4 条 Claude Code 消息只进入了收件箱。这组实验只验证路由与证据。
+
+接入其他宿主时，先读[兼容性矩阵](compatibility.md#tested-runtimes)，再运行[独立检查器](conformance.md)。检查器将未验证的原生行为单独列出。
 
 ## 非阻塞问答
 

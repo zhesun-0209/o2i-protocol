@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.1
+
+SDK update for wire `0.3`. Both peers can keep their existing 0.3 frames, scopes and receipt handling.
+
+- [Opt-in model reviewer](docs/reviewer.md#use-a-model-for-the-decision) with separately authorized evidence. Codex dynamic tools now emit operations. Private reasoning markers no longer invalidate pending reviews. A terminal execution releases its dispatch handler.
+- [OpenAI Agents](docs/agents.md) and [LangGraph](docs/langgraph.md) bindings with optional SDK dependencies. Read the [verification limits](docs/compatibility.md#tested-runtimes) for each host.
+- [Adapter checker](docs/conformance.md) for disposable fixtures or read-only inspection of existing work. CI runs pinned SDK checks and reports upstream releases weekly.
+- [Developer site](website/README.md), [first adapter guide](docs/adapter-guide.md) and [live reviewer field notes](docs/field-notes.md). The 0.2 journal is archived under `0.2/`.
+
 ## 0.3.0
 
 Wire version `0.3` requires a coordinated upgrade. Both peers check the exact version during discovery and initialization. A 0.2 application should stay on its matching SDK until both ends are ready.
