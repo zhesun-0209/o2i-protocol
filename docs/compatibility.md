@@ -6,6 +6,8 @@ An observer may join halfway through a run, check progress repeatedly and stay s
 
 If you own one Codex client and need to steer its current turn, the [native API](https://learn.chatgpt.com/docs/app-server) already supports `expectedTurnId`. O2I is useful when independently running peers need the same guarantees across different harnesses.
 
+[A2A](https://a2a-protocol.org/latest/specification/) gives a caller a task ID and a lifecycle for delegated work. A single delegated task can span several attempts. A host may expose each attempt as a separate O2I execution while keeping the A2A task open. It may also expose a single execution if the runtime can enforce that boundary. A task ID by itself does not identify the attempt the observer saw.
+
 Consider advice based on execution E1. E1 ends before the advice arrives. Should a future execution receive it?
 
 | Interface | What the sender can rely on |
@@ -32,6 +34,10 @@ The host keeps native handles private. It issues an O2I reference with `authorit
 Start with observation only. For each additional operation, identify the native check or exclusive handle that confines its effect to the target. If neither exists, omit that operation. Field translation alone cannot prevent an input queue from crossing execution boundaries.
 
 Keep the two lists in [`execution.get`](../spec/README.md#41-paging-and-subscriptions) distinct. `modes` describes the binding's capabilities. `allowed` narrows those modes to the caller's permissions and current execution state. For example, a reader can see `modes: ["steer", "interrupt"]` and `allowed: []` on the same execution.
+
+## Keep local controls local
+
+A host can freeze a dedicated sandbox without ending the execution. O2I 0.2 defines no portable pause, resume or snapshot operation. A host that implements these locally must still check the original execution at dispatch. In particular, capture of a workspace supplies no evidence that a remote model stopped or that a later correction reached it. Do not represent a reversible pause as a terminal interrupt.
 
 ## Review an adapter change
 
