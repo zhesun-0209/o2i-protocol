@@ -248,6 +248,8 @@ class Execution(Signal):
         if self.state != "active":
             raise RuntimeError("Terminal states cannot change")
         self.state = state
+        # Keep public history and receipts, release the adapter's native handles.
+        self.handler = None
         self._record("execution.ended", {"state": state})
         for pending in self.pending.values():
             if pending.future is not None and not pending.future.done():

@@ -14,6 +14,7 @@ _KINDS = {
     "fileChange": "write",
     "webSearch": "search",
     "mcpToolCall": "other",
+    "dynamicToolCall": "other",
 }
 _OUTCOMES = {
     "completed": "succeeded",
@@ -101,7 +102,7 @@ class CodexTurn:
             del self._pending[client_id]
             execution.report(intervention_id, "unknown")
 
-    def notify(self, method: str, params: dict) -> None:
+    def notify(self, method: str, params: dict, *, artifact: str | None = None) -> None:
         """Accept a trusted app-server notification. Export only redacted activity."""
         if self.execution.state != "active" or params.get("threadId") != self._thread_id:
             return
@@ -124,7 +125,9 @@ class CodexTurn:
         if not isinstance(item, dict):
             return
         item_type = item.get("type")
-        if not isinstance(item_type, str):
+        # Private reasoning has no public state transition. Even an empty marker
+        # would invalidate in-flight reviews and reveal reasoning boundaries.
+        if not isinstance(item_type, str) or item_type == "reasoning":
             return
         kind = _KINDS.get(item_type)
         if kind:
@@ -135,7 +138,13 @@ class CodexTurn:
             else:
                 status = item.get("status")
                 outcome = _OUTCOMES.get(status, "unknown") if isinstance(status, str) else "unknown"
-                self._operations.end(item.get("id"), outcome, kind)
+                if (
+                    item_type == "dynamicToolCall"
+                    and item.get("success") is False
+                    and outcome not in ("denied", "cancelled")
+                ):
+                    outcome = "failed"
+                self._operations.end(item.get("id"), outcome, kind, artifact=artifact)
             return
         # A provider may echo the input before the RPC response arrives.
         if item.get("type") == "userMessage" and isinstance(item.get("clientId"), str):

@@ -49,7 +49,7 @@ class ClaudeResponse:
         )
         self._operations = Operations(self.execution)
 
-    def block(self, block) -> None:
+    def block(self, block, *, artifact: str | None = None) -> None:
         """Forward top-level ToolUseBlock and ToolResultBlock from this response only."""
         if self.execution.state != "active":
             return
@@ -59,7 +59,7 @@ class ClaudeResponse:
         elif type(block).__name__ == "ToolResultBlock":
             flag = getattr(block, "is_error", None)
             outcome = "failed" if flag is True else "succeeded" if flag is False else "unknown"
-            self._operations.end(block.tool_use_id, outcome)
+            self._operations.end(block.tool_use_id, outcome, artifact=artifact)
 
     async def _interrupt(
         self, execution: Execution, intervention_id: str, mode: str, text: str | None
