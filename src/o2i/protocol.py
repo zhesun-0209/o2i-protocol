@@ -67,6 +67,16 @@ async def _handle(auth: Authority, grant: Grant, method: str, p: dict) -> dict:
                 items.append(item)
         return _slice(items, *_page(p))
 
+    if method == "messages.send":
+        keys(p, "target id text", "context")
+        agent = Ref.parse(p["target"])
+        context = Ref.parse(p["context"]) if "context" in p else None
+        if agent.kind != "agent" or (context is not None and context.kind != "context"):
+            raise ValueError
+        box = auth.inboxes.get((agent, context))
+        _require(box is not None)
+        return box.accept(grant, p["id"], p["text"])
+
     if method not in {
         "context.follow",
         "execution.get",
@@ -106,11 +116,14 @@ async def _handle(auth: Authority, grant: Grant, method: str, p: dict) -> dict:
             "ref": ref.wire(),
             "state": work.state,
             "cursor": work.cursor,
+            "observations": sorted(work.observations),
             "modes": sorted(work.modes),
             "allowed": sorted(
                 m for m in work.modes if work.state == "active" and f"intervene.{m}" in scopes
             ),
         }
+        if "observe.events" in scopes:
+            result.update(work.observation_snapshot())
         for link in (work.agent, work.context):
             if link is not None and "discover" in scopes and grant.allows(link):
                 result[link.kind] = link.wire()
@@ -171,8 +184,35 @@ async def _handle(auth: Authority, grant: Grant, method: str, p: dict) -> dict:
         return {"text": work.artifacts[p["id"]]}
 
     if method == "requests.list":
-        keys(p, "target")
+        keys(p, "target", "after wait_ms")
         _require(scopes & {"respond.input", "respond.approval"})
+        anchor = authority_id(p["after"]) if "after" in p else None
+        prefix = None
+
+        def pending_page():
+            nonlocal prefix
+            visible = [
+                (key, req)
+                for key, req in work.pending.items()
+                if req.visible(grant.subject) and f"respond.{req.kind}" in scopes
+            ]
+            visible.sort(key=lambda pair: pair[1].future is None)
+            if anchor:
+                for i, (key, _) in enumerate(visible):
+                    if key == anchor:
+                        # A new blocking request can move ahead of a pending input.
+                        # Invalidate the wait instead of hiding that approval.
+                        before = [rid for rid, _ in visible[:i]]
+                        if prefix is not None and before != prefix:
+                            raise RpcError(
+                                STALE, "Request order changed. Refresh from the first page."
+                            )
+                        prefix = before
+                        return visible[i + 1 : i + 17]
+                raise RpcError(STALE, "Request cursor expired. Restart from the first page.")
+            return visible[:16]
+
+        await _poll(work, p, lambda: work.state != "active" or bool(pending_page()))
         return {
             "items": [
                 {
@@ -181,11 +221,8 @@ async def _handle(auth: Authority, grant: Grant, method: str, p: dict) -> dict:
                     "prompt": req.prompt,
                     "blocking": req.future is not None,
                 }
-                for key, req in sorted(
-                    work.pending.items(), key=lambda item: item[1].future is None
-                )
-                if req.visible(grant.subject) and f"respond.{req.kind}" in scopes
-            ][:16]
+                for key, req in pending_page()
+            ]
         }
 
     keys(p, "target id answer")

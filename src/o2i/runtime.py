@@ -8,10 +8,15 @@ import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
+from itertools import islice
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from .model import MODES, Ref, identifier, string, timestamp
 from .wire import RpcError, validate_structure
+
+if TYPE_CHECKING:
+    from .inbox import Inbox
 
 Handler = Callable[["Execution", str, str, str | None], Awaitable[None]]
 
@@ -88,7 +93,7 @@ class Receipt(Signal):
 class Execution(Signal):
     """Only the owning harness may publish observations and terminal state."""
 
-    def __init__(self, ref, agent, context, handler, modes, retention):
+    def __init__(self, ref, agent, context, handler, modes, retention, observations=()):
         super().__init__()
         self.ref: Ref = ref
         self.agent: Ref | None = agent
@@ -97,6 +102,12 @@ class Execution(Signal):
         self.modes = frozenset(modes)
         if not self.modes <= set(MODES) or (self.modes and not callable(handler)):
             raise ValueError("Advertised modes need a handler")
+        self.observations = frozenset(observations)
+        if not self.observations <= {"operations", "progress"}:
+            raise ValueError("Unknown observation family")
+        self._open: dict[str, dict] = {}
+        self._ended: set[str] = set()
+        self._progress: str | None = None
         self.state = "active"
         self.cursor = 0
         self.events: deque[dict] = deque(maxlen=retention)
@@ -116,15 +127,67 @@ class Execution(Signal):
         """Publish explicitly selected, non-secret data. Snapshot it before returning."""
         if self.state != "active":
             raise RuntimeError("Execution ended")
-        if identifier(event).startswith("execution.") or not isinstance(data, dict):
+        if identifier(event).startswith(
+            ("execution.", "operation.", "progress.")
+        ) or not isinstance(data, dict):
             raise ValueError("Expected an adapter event and an object")
+        self._record(event, self._checked_data(data))
+
+    @staticmethod
+    def _checked_data(data: dict) -> dict:
         # Reject unencodable data before appending it to every reader's stream.
         # A successful events.read frame nests data under result.items[i].data.
         validate_structure(data, depth=4)
         payload = json.dumps(data, allow_nan=False, ensure_ascii=False, separators=(",", ":"))
         if len(payload.encode("utf-8")) > 8192:
             raise ValueError("Event data exceeds 8192 bytes")
-        self._record(event, json.loads(payload))
+        return json.loads(payload)
+
+    def progress(self, text: str):
+        """Publish a public claim without sending mail or granting reply rights."""
+        if self.state != "active" or "progress" not in self.observations:
+            raise ValueError("Progress requires an active execution with progress enabled")
+        data = self._checked_data({"text": string(text, 2048)})
+        self._progress = text
+        self._record("progress.updated", data)
+
+    def operation(self, operation_id: str, kind: str, phase: str, *, outcome=None, artifact=None):
+        """Record one witnessed stage. An end can be the first event for an operation."""
+        if self.state != "active" or "operations" not in self.observations:
+            raise ValueError("Operations require an active execution with operations enabled")
+        if kind not in ("read", "search", "write", "execute", "interact", "delegate", "other"):
+            raise ValueError("Unknown operation kind")
+        data = {"operation_id": identifier(operation_id), "kind": kind}
+        current = self._open.get(operation_id)
+        if operation_id in self._ended or (current and current["kind"] != kind):
+            raise ValueError("Operation already ended or changed kind")
+        if phase == "ended":
+            if outcome not in ("succeeded", "failed", "denied", "cancelled", "unknown"):
+                raise ValueError("Expected a terminal operation outcome")
+            data["outcome"] = outcome
+            if artifact is not None:
+                if identifier(artifact) not in self.artifacts:
+                    raise ValueError("Publish the artifact before referring to it")
+                data["artifact"] = artifact
+            self._open.pop(operation_id, None)
+            self._ended.add(operation_id)
+        else:
+            if phase not in ("requested", "started") or outcome is not None or artifact is not None:
+                raise ValueError("Invalid operation phase or result")
+            if current and (phase != "started" or current["phase"] != "requested"):
+                raise ValueError("Duplicate or out-of-order operation")
+            self._open[operation_id] = {**data, "phase": phase}
+        self._record("operation." + phase, data)
+
+    def observation_snapshot(self) -> dict:
+        """Only for readers granted event access. Open means no observed end."""
+        result = {}
+        if "operations" in self.observations:
+            result["open_operations"] = [dict(op) for op in islice(self._open.values(), 64)]
+            result["operations_truncated"] = len(self._open) > 64
+        if self._progress is not None:
+            result["progress"] = {"text": self._progress}
+        return result
 
     def publish(self, name: str, text: str):
         """Opt in a small, immutable text artifact. Names are opaque, never paths."""
@@ -139,10 +202,12 @@ class Execution(Signal):
         rid = str(uuid4())
         future = asyncio.get_running_loop().create_future()
         self.pending[rid] = Pending(kind, string(prompt), future)
+        self.wake()
         try:
             return await asyncio.wait_for(future, timeout)
         finally:
             self.pending.pop(rid, None)
+            self.wake()
 
     def invite(self, prompt: str, *, recipient: str, handler: Handler) -> str:
         """Open a single, execution-bound input without suspending the caller."""
@@ -152,6 +217,7 @@ class Execution(Signal):
         self.pending[key] = Pending(
             "input", string(prompt), recipient=string(recipient, 256), handler=handler
         )
+        self.wake()
         return key
 
     def respond(self, key: str, subject: str, answer: str | bool) -> Receipt | None:
@@ -166,10 +232,12 @@ class Execution(Signal):
             string(answer)
         if req.future is not None:
             req.future.set_result(answer)
+            self.wake()
             return None
         if len(self.receipts) >= 1024:
             raise RpcError(LIMIT, "Receipt limit reached")
         del self.pending[key]
+        self.wake()
         return self._schedule(Receipt(subject, key, "response", answer), req.handler)
 
     def finish(self, state: str = "completed"):
@@ -279,6 +347,21 @@ class Authority(Signal):
         self.labels: dict[Ref, str] = {}
         self.members: dict[Ref, list[Ref]] = {}
         self.executions: dict[Ref, Execution] = {}
+        self.inboxes: dict[tuple[Ref, Ref | None], Inbox] = {}
+        self._mail_ids: dict[tuple[Ref, str, str], Ref | None] = {}
+
+    def inbox(self, agent: Ref, *, context: Ref | None = None) -> Inbox:
+        """Opt one local recipient and exact partition into messaging."""
+        from .inbox import Inbox
+
+        if agent.kind != "agent" or agent not in self.labels:
+            raise ValueError("Expected a local agent")
+        if context is not None and context not in self.members:
+            raise ValueError("Expected a local context")
+        partition = agent, context
+        if partition not in self.inboxes:
+            self.inboxes[partition] = Inbox(agent, context, self._mail_ids)
+        return self.inboxes[partition]
 
     def _allocate(self, kind: str, id: str | None):
         ref = Ref(self.id, kind, str(uuid4()) if id is None else id)
@@ -304,6 +387,7 @@ class Authority(Signal):
         *,
         handler: Handler | None = None,
         modes: Iterable[str] = (),
+        observations: Iterable[str] = (),
         id: str | None = None,
     ) -> Execution:
         """Register existing work. Neither a context nor a consumer is required."""
@@ -311,7 +395,7 @@ class Authority(Signal):
             if link is not None and (link not in self.labels or link.kind != kind):
                 raise ValueError(f"Expected local {kind}")
         ref = self._allocate("execution", id)
-        work = Execution(ref, agent, context, handler, modes, self.retention)
+        work = Execution(ref, agent, context, handler, modes, self.retention, observations)
         self.executions[ref] = work
         if context is not None:
             self.members[context].append(ref)

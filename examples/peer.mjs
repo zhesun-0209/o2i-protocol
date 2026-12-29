@@ -24,7 +24,7 @@ async function call(method, params) {
 }
 
 async function replyOnce(target) {
-  const { items } = await call("requests.list", { target });
+  const { items } = await call("requests.list", { target, wait_ms: 1000 });
   assert.equal(items.length, 1);
   const [{ id, kind, blocking, prompt }] = items;
   assert.equal(kind, "input");
@@ -42,13 +42,22 @@ async function replyOnce(target) {
 }
 
 try {
-  const hello = await call("hello", { version: "0.2", authority: randomUUID(), target: authority, token });
-  assert.deepEqual(hello, { version: "0.2", authority });
+  const hello = await call("hello", { version: "0.3", authority: randomUUID(), target: authority, token });
+  assert.deepEqual(hello, { version: "0.3", authority });
   const { items: contexts } = await call("resources.list", { kind: "context" });
   const { items: [target] } = await call("context.follow", { target: contexts[0].ref });
   assert.equal(target.authority, authority);
   const before = await call("events.read", { target });
-  const { allowed } = await call("execution.get", { target });
+  const { agent, context, allowed, observations, progress, cursor } = await call("execution.get", { target });
+  assert.ok(observations.includes("progress"));
+  assert.equal(progress.text, "Checking the bullet style.");
+  // Mail identifies an agent. Retry with the same ID, independently of the execution below.
+  const note = { target: agent, context, id: randomUUID(), text: "Review in progress." };
+  const accepted = await call("messages.send", note);
+  assert.deepEqual(accepted, { target: agent, id: note.id, accepted: true });
+  assert.deepEqual(await call("messages.send", note), accepted);
+  assert.equal((await call("execution.get", { target })).cursor, cursor);
+  console.log("Inbox accepted one note without changing the execution");
   const steer = allowed.includes("steer");
   let receipt = steer
     ? await call("intervention.submit", { target, id: randomUUID(), mode: "steer", text: "Use dashes." })

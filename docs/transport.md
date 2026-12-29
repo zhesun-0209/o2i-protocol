@@ -1,4 +1,4 @@
-# O2I v0.2 · Duplex stream binding
+# O2I v0.3 · Duplex stream binding
 
 This binding carries [JSON-RPC 2.0](https://www.jsonrpc.org/specification)
 objects over an ordered, reliable byte stream. Both sides may issue requests
@@ -44,7 +44,7 @@ values and a fresh ID for each request on a connection. The two directions can
 independently use the same ID. A duplicate ID among outstanding requests from
 one sender closes the stream to prevent ambiguous replies.
 
-All O2I v0.2 methods require an ID. O2I connections ignore incoming notifications
+All O2I v0.3 methods require an ID. O2I connections ignore incoming notifications
 without invoking an operation. The Python transport also supports ordered
 notifications for other profiles. Its O2I binding disables that facility.
 

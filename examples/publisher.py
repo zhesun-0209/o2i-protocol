@@ -19,10 +19,15 @@ async def main(*, invite):
         work.finish()
         done.set()
 
-    work = owner.start(owner.agent("Editor"), context, handler=handle, modes=["steer"])
+    editor = owner.agent("Editor")
+    inbox = owner.inbox(editor, context=context)
+    work = owner.start(editor, context, handler=handle, modes=["steer"], observations=["progress"])
+    work.progress("Checking the bullet style.")
     work.emit("format", {"bullet": "*"})
     action = "respond.input" if invite else "intervene.steer"
-    grant = Grant({"discover", "context.follow", "observe.events", "observe.status", action})
+    grant = Grant(
+        {"discover", "context.follow", "observe.events", "observe.status", "message.send", action}
+    )
     if invite:
         work.invite("Which bullet style?", recipient=grant.subject, handler=handle)
     async with serve_local(
@@ -30,6 +35,8 @@ async def main(*, invite):
     ) as server:
         print(owner.id, directory.resolve(owner.id).path, flush=True)
         await done.wait()
+        # The note stays in the inbox. Only steering or a requested answer changes the work.
+        assert len(inbox.items) == 1
         await asyncio.gather(*(link.peer.wait_closed() for link in tuple(server.links)))
 
 

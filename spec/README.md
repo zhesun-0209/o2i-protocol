@@ -1,6 +1,6 @@
-# Observation-to-Intervention Protocol · 0.2
+# Observation-to-Intervention Protocol · 0.3
 
-**Wire version `0.2` · Nonblocking input and execution-bound replies**
+**Wire version `0.3` · Execution observations, agent messages and targeted interventions**
 
 An O2I participant can join work that another participant started, observe its progress and request a change to **that exact execution**. The host keeps control of execution, credentials and memory. Peers can play both roles on the same connection.
 
@@ -13,7 +13,7 @@ The keywords MUST, MUST NOT, SHOULD and MAY have their [BCP 14 meaning](https://
 | Concept | Meaning |
 | --- | --- |
 | Authority | Logical owner of a namespace. It assigns references, resolves them, enforces access and reports authoritative state. |
-| Agent | Optional identity of the entity doing work. It may work in several contexts. |
+| Agent | Optional identity of a worker. It can receive messages and work across contexts. |
 | Context | Optional group with an append-only stream of execution references. It supports discovery and continuous observation across idle periods. |
 | Execution | An independently addressable instance of agent work with a stable identity and bounded lifecycle. |
 | Participant | A caller or host. Authorization applies to an authenticated principal, independently of which agent performs the work. |
@@ -27,7 +27,7 @@ A resource reference has exactly three case-sensitive components.
 - `authority` is a canonical lowercase, hyphenated UUID. A host SHOULD generate a random UUID per independent namespace. It MAY retain one across restarts only if it restores resource bindings and retry history without ambiguity.
 - `kind` is `agent`, `context` or `execution`. Resource IDs match `[A-Za-z0-9_-][A-Za-z0-9_.~-]{0,127}` in full. IDs are opaque. Authorities MUST NOT recycle a triple, including after eviction or termination.
 - An endpoint is a route to an authority. Changing the route does not change resource identity. A host MUST NOT silently resolve another authority's references against local IDs.
-- Each execution has zero or one agent and zero or one context. Both associations are fixed for that execution. Contexts can include parallel executions and different agents. Context membership conveys no memory, prompt access, or authority to act. Cross-authority membership writes are outside 0.2.
+- Each execution has zero or one agent and zero or one context. Both associations are fixed for that execution. Contexts can include parallel executions and different agents. Context membership conveys no memory, prompt access, or authority to act. Cross-authority membership writes are outside 0.3.
 - An adapter may manage one harness or many. No central directory is required. Agent identity, native session ID, process ID and network address are independent.
 
 ## 2. Lifecycle
@@ -58,12 +58,14 @@ The connector MUST establish a trusted transport before transmitting a credentia
 
 | Parameter | Value |
 | --- | --- |
-| `version` | `"0.2"` |
+| `version` | `"0.3"` |
 | `authority` | Connector's claimed routing ID |
 | `target` | Expected listener authority ID |
 | `token` | A per-caller bearer credential, 32–128 characters from the URL-safe Base64 alphabet without padding |
 
-The listener verifies the version, target and credential and replies with `{"version":"0.2","authority":"<listener UUID>"}`. The connector MUST check both fields before issuing operations or serving reverse calls. On failure, discard the connection. Do not send the credential to another candidate. Repeating `hello` on the same connection is invalid.
+Version matching is exact. A listener MUST reject a version mismatch with `-32000`. Peers MUST NOT automatically downgrade.
+
+The listener verifies the version, target and credential and replies with `{"version":"0.3","authority":"<listener UUID>"}`. The connector MUST check both fields before issuing operations or serving reverse calls. On failure, discard the connection. Do not send the credential to another candidate. Repeating `hello` on the same connection is invalid.
 
 Use a fresh high-entropy token, e.g. 32 random bytes encoded as unpadded Base64url. Keep it out of references, descriptors, output and logs. The listener resolves the credential to a locally trusted principal and grants. The connector independently authorizes reverse calls for the verified listener. Reverse access defaults to none. The connector's claimed routing ID MUST NOT select privileges. If the host needs a verified connector ID, bind it to the principal out of band.
 
@@ -80,6 +82,7 @@ The serving side checks the principal, action and **exact target** on each reque
 | `intervention.submit` | `intervene.steer` or `intervene.interrupt` | Receipt |
 | `intervention.get` | Original action and submitting principal | Current receipt |
 | `artifacts.list`, `artifacts.read` | `observe.artifacts` | Page of IDs or text |
+| `messages.send` | `message.send` on the recipient and specified context. Omitting context additionally requires `message.send_unscoped` | Inbox acceptance |
 | `requests.list`, `requests.respond` | `respond.input` or `respond.approval` | Visible requests or resolution with an optional response receipt |
 | `requests.receipt` | `respond.input` and original responding principal | Evidence for a nonblocking reply |
 
@@ -87,11 +90,11 @@ Scopes are independent. A missing or hidden target and an unauthorized request s
 
 ## 4. Observation
 
-Except for `hello` and `resources.list`, every method takes `target`, a full object reference. Only `context.follow` uses a context target. The others require an execution. Never infer a target from a mutable "current" or "latest" alias.
+Except for `hello` and `resources.list`, every method takes `target`, a full object reference. `context.follow` targets a context. `messages.send` targets an agent. All other targeted calls address an execution. Never infer a target from a mutable "current" or "latest" alias.
 
 ### 4.1 Paging and subscriptions
 
-All pages have `items` and `cursor`. Start with `after=0`. Use the returned cursor unchanged to fetch the next page. `limit` defaults to 64 and ranges from 1 to 64. A page returns the first `limit` remaining items, or all remaining items when fewer exist. Nonnegative integer cursors MUST fit within 53 bits. Cursors are scoped to a method, target or kind, and stable authorized view. Reset them when changing view.
+Catalog, context, event and artifact pages have `items` and `cursor`. Start with `after=0`. Use the returned cursor unchanged to fetch the next page. `limit` defaults to 64 and ranges from 1 to 64. A page returns the first `limit` remaining items, or all remaining items when fewer exist. Nonnegative integer cursors MUST fit within 53 bits. Cursors are scoped to a method, target or kind, and stable authorized view. Reset them when changing view. [Pending requests](#61-requests-and-responses) use a separate live list with UUID anchors.
 
 `context.follow` and `events.read` accept `wait_ms` from 0 to 15000, default 0. If no item is available, wait up to this interval for a change. Reissuing the call with the returned cursor forms a subscription. An empty page leaves the cursor unchanged. The server MUST avoid a gap between reading the current state and waiting for a change. Use a local timeout greater than the requested wait. Clients SHOULD save their last processed position and tolerate replay.
 
@@ -99,14 +102,36 @@ All pages have `items` and `cursor`. Start with `after=0`. Use the returned curs
 | --- | --- | --- |
 | `resources.list` | `kind`, optional `after`, `limit` | No target. Stable insertion order within the kind. Each record contains `ref` and an optional display `label` up to 256 UTF-8 bytes. |
 | `context.follow` | Optional `after`, `limit`, `wait_ms` | Each visible execution is appended once, in registration order. Both the context and each disclosed execution must be visible. A completed execution stays in the group. |
-| `execution.get` | None | Returns `ref`, `state`, `cursor`, `modes` and `allowed`. May include visible `agent` and `context` references with discovery rights. |
+| `execution.get` | None | Returns `ref`, `state`, `cursor`, `modes`, `allowed` and `observations`. May include visible `agent` and `context` references with discovery rights. |
 | `events.read` | Optional `after`, `limit`, `wait_ms` | Returns execution events strictly after the supplied sequence and a `closed` flag. |
 
 Catalog and membership cursors count visible entries. An execution snapshot's cursor is the last event sequence included in its state. Use this as `after` to follow from the snapshot. A mode in `modes` describes technical support. A mode in `allowed` also requires a live execution and caller permission. Neither field guarantees admission of a future request.
 
-Each event carries `seq`, UTC timestamp `at`, `type` and an object `data`. Sequence numbers increase by one per execution. There is no global order across authorities. Adapter event names use the resource ID alphabet and MUST NOT use the reserved `execution.` prefix. Event data is limited to 8192 compact UTF-8 JSON bytes. Wall clocks do not determine ordering.
+Each event carries `seq`, UTC timestamp `at`, `type` and an object `data`. Sequence numbers increase by one per execution. There is no global order across authorities. Adapter event names use the resource ID alphabet and MUST NOT use the reserved `execution.`, `operation.` or `progress.` prefixes. Event data is limited to 8192 compact UTF-8 JSON bytes. Wall clocks do not determine ordering.
 
 An event page is `closed` only when the execution is terminal and the caller has read through the terminal event. A host may retain a suffix. If an event was lost before the requested page, return `-32005` with `earliest` and `cursor`. The caller can fetch a snapshot or explicitly acknowledge the gap by reading after `earliest - 1`. Never present a truncated history as complete.
+
+### 4.2 Observation families
+
+`observations` lists the distinct families an execution supports, drawn from `operations` and `progress`. It may be empty. Support alone grants no access. Hosts MUST declare the corresponding family before publishing any event in the table below. Clients may ignore unfamiliar adapter events.
+
+| Event | Required `data` | Meaning |
+| --- | --- | --- |
+| `operation.requested` | `operation_id`, `kind` | A proposed action, possibly awaiting permission. |
+| `operation.started` | `operation_id`, `kind` | The runtime confirmed execution began. |
+| `operation.ended` | `operation_id`, `kind`, `outcome` | The operation ended. An optional `artifact` names an immutable artifact already published by this execution. |
+| `progress.updated` | `text` | A public progress claim, 1–2048 UTF-8 bytes, subject to the event size limit. It creates no message or reply right. |
+
+An operation ID is opaque, follows the resource ID grammar and identifies one activity inside its execution. It cannot be targeted for intervention. The `kind` is fixed for that ID and is one of `read`, `search`, `write`, `execute`, `interact`, `delegate` or `other`. For each operation, hosts MUST report only witnessed stages, at most once each in the order above. Any stage may be absent. A denial can end a call before it starts. Parallel calls need distinct IDs.
+
+An outcome is `succeeded`, `failed`, `denied`, `cancelled` or `unknown`. Use `unknown` when the end is confirmed but the result is uncertain. Completion alone establishes neither a side effect nor task success.
+
+With `observe.events` in addition to `observe.status`, the snapshot includes these details at the same `cursor`.
+
+- For `operations`, `open_operations` lists the first 64 operations without an observed end, in first-observed order. Each contains `operation_id`, `kind` and latest `phase` (`requested` or `started`). `operations_truncated` is true if more remain. Even after termination, a missing end does not prove an operation is still running.
+- For `progress`, `progress` holds the latest `{"text":"…"}` if one was published.
+
+Hosts MUST omit these details for status-only readers. A shared event stream exposes the same data to all authorized event readers. Keep private questions, credentials, native identifiers and restricted content out of events, including names and references. An artifact ID grants no right to retrieve its contents. Never hide individual rows while preserving a shared contiguous cursor.
 
 ## 5. Intervention
 
@@ -144,8 +169,8 @@ Each evidence record contains `stage`, UTC `at` and nondecreasing integer `elaps
 | --- | --- |
 | `accepted` | The authority admitted this exact intervention. |
 | `acknowledged` | The native runtime acknowledged the targeted request. A transport write alone is insufficient. |
-| `delivered` | A matching execution input was echoed or consumed. Steering only. |
-| `model_visible` | A trusted observer saw the input included in a model request. Steering only. This proves no behavioral outcome. |
+| `delivered` | A matching execution input was echoed or consumed. For steering or nonblocking responses. |
+| `model_visible` | A trusted observer saw the input included in a model request. For steering or nonblocking responses. This proves no behavioral outcome. |
 | `interrupted` | The targeted execution reached an interrupted terminal state after dispatch. This observation alone cannot prove sole causation. |
 | `rejected` | The native target definitively refused the admitted request. |
 | `stale` | The opportunity ended before dispatch or the interrupt lost a race with normal completion. |
@@ -155,10 +180,13 @@ Each evidence record contains `stage`, UTC `at` and nondecreasing integer `elaps
 
 ## 6. Optional host features
 
-- `artifacts.list` takes optional `after` and `limit`. `artifacts.read` takes the artifact `id` and returns `{"text":"…"}`. The reference binding exposes only host-published immutable, nonempty text up to 65536 UTF-8 bytes per artifact. IDs follow the resource ID grammar. They MUST NOT resolve arbitrary filesystem paths.
+`artifacts.list` takes optional `after` and `limit`. `artifacts.read` takes the artifact `id` and returns `{"text":"…"}`. The reference binding exposes only host-published immutable, nonempty text up to 65536 UTF-8 bytes per artifact. IDs follow the resource ID grammar. They MUST NOT resolve arbitrary filesystem paths.
+
 ### 6.1 Requests and responses
 
-`requests.list` returns up to 16 authorized, pending items, prioritizing blocking requests. Each has an opaque UUID `id`, `kind`, `prompt` and a required boolean `blocking`. A request is created by its execution owner. Responders cannot create their own invitations, change the waiting behavior or select a successor execution.
+`requests.list` returns up to 16 authorized, pending items, prioritizing blocking requests. The result contains only `items`, in creation order within each priority. Each entry carries a UUID `id`, `kind`, `prompt` and boolean `blocking`. Only the execution owner creates requests and chooses their waiting behavior.
+
+Start without `after`. To continue, pass the last visible request UUID as `after`. Optional `wait_ms` (0–15000, default 0) waits for a nonempty page, execution end or timeout. Return `-32002` if the anchor is no longer visible or the visible IDs ahead of it change while waiting. Clients SHOULD restart at the first page on this error and refresh it periodically. A new blocking request can move ahead of the anchor between calls.
 
 | Kind | Blocking | Semantics |
 | --- | --- | --- |
@@ -172,11 +200,21 @@ Each evidence record contains `stage`, UTC `at` and nondecreasing integer `elaps
 
 For a blocking request, success is `{"resolved":true}`. For a nonblocking request it additionally contains a `receipt` with `mode: "response"` and the request UUID as its ID. Resolution consumes the invitation and admits a targeted answer. It cannot promise native acceptance or model visibility. The handler MUST enforce the original target at the point of effect. If the execution ends after admission but before dispatch, the receipt closes as `stale`. Never transfer the answer to a new turn.
 
-`requests.receipt` takes the same parameters as `intervention.get`, with the original request UUID. Use this method after a lost reply. The evidence and wait semantics follow section 5.1 for text input. A response neither requires nor grants `intervene.steer`. `intervention.submit` MUST reject mode `response`. Separate budgets, which messages offer invitations, and whether to forward a host's reply into model input are application decisions.
+`requests.receipt` takes the same parameters as `intervention.get`, with the original request UUID. Use this method after a lost reply. The evidence and wait semantics follow section 5.1 for text input. A response neither requires nor grants `intervene.steer`. `intervention.submit` MUST reject mode `response`. The application sets budgets and decides when to open a request. A message alone cannot authorize a response.
 
-### 6.2 Upgrade from 0.1
+### 6.2 Agent messages
 
-Version 0.2 adds a required waiting flag and an optional receipt to request resolution. Upgrade both peers together. The version in local discovery and `hello` must match. A 0.1 peer cannot silently consume a 0.2 invitation.
+`messages.send` takes an agent `target`, a client-generated canonical UUID `id`, nonempty `text` up to 8192 UTF-8 bytes and an optional `context` reference at the same authority. The host derives the sender from the authenticated principal. Inbox partitions are local to the recipient and exact context. Omission selects a separate unscoped partition. It is never a wildcard.
+
+- The recipient MUST enable the partition. Require `message.send` and access to the agent. A scoped send also requires access to the context. An unscoped send also requires `message.send_unscoped`. Never widen a grant by dropping a context.
+- After admission, echo the agent `target` and message `id` with `accepted` set to true. This confirms inbox acceptance alone. It grants no reply right, exposes no private execution reference and makes no claim about model input. Storage, reading and wake-up policy remain local.
+- Deduplicate atomically by authenticated sender, recipient and message ID across partitions. An identical authorized retry returns the same acknowledgement without another enqueue. Changing text or context under that key returns `-32004`. The reference host retains up to 1024 messages per partition, including read mail.
+- The recipient may explicitly read mail. Injecting unsolicited mail into active work requires a separate [steer](#5-intervention). Only the receiving host selects the execution. It MUST match the recipient and exact context, including absence of context. Both original and current sender grants MUST permit that send and steering on that execution. The host MUST NOT substitute its own privileges. The wire exposes no inbox read or forwarding method.
+- Before forwarding, atomically bind the message to one execution and a separate intervention UUID. All retries reuse both. Never infer a target from activity, switch targets after rejection, or replay to a successor after expiry or an unknown outcome. If the binding is lost, stop automatic retries.
+
+### 6.3 Upgrade from 0.2
+
+Upgrade both peers together. Discovery and `hello` require `0.3`. Snapshots now require `observations` even when empty. Rename custom events using the newly reserved prefixes. Agent messaging is opt-in. Existing request and reply semantics remain in force.
 
 ## 7. Error codes and conformance
 
@@ -184,7 +222,7 @@ Version 0.2 adds a required waiting flag and an optional receipt to request reso
 | --- | --- |
 | `-32000` | Initialization required, repeated or incompatible |
 | `-32001` | Denied or unavailable |
-| `-32002` | Target or request stale |
+| `-32002` | Target, request or request anchor stale |
 | `-32003` | Unsupported intervention mode |
 | `-32004` | Conflicting ID or outstanding interrupt |
 | `-32005` | Event retention gap |
@@ -192,6 +230,6 @@ Version 0.2 adds a required waiting flag and an optional receipt to request reso
 
 See [framing errors](../docs/transport.md#concurrent-work) for standard JSON-RPC errors. Use `-32602` for a malformed parameter or future cursor. Implementations MUST check permissions before disclosing state.
 
-An observable host supports initialization, execution status and event reads, subject to grants. Resource discovery, contexts, intervention, artifacts and pending requests are independently optional. A host supporting an intervention mode implements both submit and receipt query. An unsupported optional method may return `-32601`. The SDK exposes all methods and defaults to granting none. A client implements the methods it uses and denies ungranted reverse calls.
+An observable host supports initialization, execution status and event reads, subject to grants. Resource discovery, contexts, intervention, observation families, agent messages, artifacts and pending requests are independently optional. A host supporting an intervention mode implements both submit and receipt query. An unsupported optional method may return `-32601`. The SDK exposes all methods and defaults to granting none. A client implements the methods it uses and denies ungranted reverse calls.
 
-A conforming implementation should validate the [example frames](vectors.json) and exercise at least target rollover, replay after disconnect, lost event history, isolated grants and terminal races. The [reference tests](../tests/) cover those invariants. Protocol version `0.2` covers this specification and binding. SDK patch releases use the independent `0.2.x` version line.
+A conforming implementation should validate the [example frames](vectors.json) and exercise at least target rollover, replay after disconnect, lost event history, isolated grants and terminal races. Messaging hosts should also test duplicate mail, scoped recipients and concurrent forwarding. The [reference tests](../tests/) cover those invariants. Protocol version `0.3` covers this specification and binding. SDK patch releases use the independent `0.3.x` version line.

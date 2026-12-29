@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "o2i-protocol"
-version = "0.2.0"
+version = "0.3.0"
 description = "Observe and intervene in running agent executions"
 requires-python = ">=3.11"
 readme = "README.md"

@@ -89,8 +89,19 @@ class Remote:
                 return receipt
             after = len(receipt["evidence"])
 
-    async def requests(self, execution: Ref) -> list[dict]:
-        return (await self.call("requests.list", target=execution.wire()))["items"]
+    async def send_message(
+        self, agent: Ref, text: str, *, id: str, context: Ref | None = None
+    ) -> dict:
+        """Deposit mail without choosing a turn. Save the ID before calling to retry safely."""
+        scope = {"context": context.wire()} if context is not None else {}
+        return await self.call("messages.send", target=agent.wire(), id=id, text=text, **scope)
+
+    async def requests(
+        self, execution: Ref, *, after: str | None = None, wait_ms: int = 0
+    ) -> list[dict]:
+        page = {"after": after} if after is not None else {}
+        result = await self.call("requests.list", target=execution.wire(), wait_ms=wait_ms, **page)
+        return result["items"]
 
     async def respond(self, execution: Ref, id: str, answer: str | bool) -> dict:
         return await self.call("requests.respond", target=execution.wire(), id=id, answer=answer)

@@ -48,7 +48,9 @@ async def test_node_to_python(args, mode):
                 )
                 children.append(peer)
                 output, _ = await peer.communicate()
-                assert peer.returncode == 0 and f"({mode} delivered)" in output.decode()
+                assert peer.returncode == 0
+                assert b"Inbox accepted one note without changing the execution" in output
+                assert f"({mode} delivered)" in output.decode()
                 assert await host.wait() == 0
         finally:
             for child in children:

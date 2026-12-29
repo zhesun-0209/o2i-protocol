@@ -5,7 +5,7 @@
       "id": "1",
       "method": "hello",
       "params": {
-        "version": "0.2",
+        "version": "0.3",
         "authority": "20000000-0000-4000-8000-000000000002",
         "target": "10000000-0000-4000-8000-000000000001",
         "token": "EXAMPLE_ONLY_DO_NOT_USE_AS_A_TOKEN"
@@ -14,7 +14,7 @@
     {
       "jsonrpc": "2.0",
       "id": "1",
-      "result": {"version": "0.2", "authority": "10000000-0000-4000-8000-000000000001"}
+      "result": {"version": "0.3", "authority": "10000000-0000-4000-8000-000000000001"}
     },
     {"jsonrpc": "2.0", "id": "2", "method": "resources.list", "params": {"kind": "context"}},
     {
@@ -60,9 +60,13 @@
       "result": {
         "ref": {"authority": "10000000-0000-4000-8000-000000000001", "kind": "execution", "id": "e1"},
         "state": "active",
-        "cursor": 2,
+        "cursor": 4,
         "modes": ["interrupt", "steer"],
         "allowed": ["interrupt", "steer"],
+        "observations": ["operations", "progress"],
+        "open_operations": [{"operation_id": "op1", "kind": "execute", "phase": "started"}],
+        "operations_truncated": false,
+        "progress": {"text": "Checking files."},
         "agent": {"authority": "10000000-0000-4000-8000-000000000001", "kind": "agent", "id": "a1"},
         "context": {"authority": "10000000-0000-4000-8000-000000000001", "kind": "context", "id": "c1"}
       }
@@ -73,7 +77,7 @@
       "method": "events.read",
       "params": {
         "target": {"authority": "10000000-0000-4000-8000-000000000001", "kind": "execution", "id": "e1"},
-        "limit": 2
+        "limit": 5
       }
     },
     {
@@ -82,10 +86,39 @@
       "result": {
         "items": [
           {"seq": 1, "type": "execution.started", "at": "2026-01-01T00:00:00.000Z", "data": {}},
-          {"seq": 2, "type": "activity", "at": "2026-01-01T00:00:00.001Z", "data": {"step": "Inspecting files"}}
+          {"seq": 2, "type": "progress.updated", "at": "2026-01-01T00:00:00.001Z", "data": {"text": "Checking files."}},
+          {
+            "seq": 3, "type": "operation.requested", "at": "2026-01-01T00:00:00.002Z",
+            "data": {"operation_id": "op1", "kind": "execute"}
+          },
+          {
+            "seq": 4, "type": "operation.started", "at": "2026-01-01T00:00:00.003Z",
+            "data": {"operation_id": "op1", "kind": "execute"}
+          },
+          {
+            "seq": 5, "type": "operation.ended", "at": "2026-01-01T00:00:00.004Z",
+            "data": {"operation_id": "op1", "kind": "execute", "outcome": "succeeded", "artifact": "test-summary"}
+          }
         ],
-        "cursor": 2,
+        "cursor": 5,
         "closed": false
+      }
+    },
+    {
+      "jsonrpc": "2.0", "id": "mail", "method": "messages.send",
+      "params": {
+        "target": {"authority": "10000000-0000-4000-8000-000000000001", "kind": "agent", "id": "a1"},
+        "context": {"authority": "10000000-0000-4000-8000-000000000001", "kind": "context", "id": "c1"},
+        "id": "80000000-0000-4000-8000-000000000008",
+        "text": "The report is available."
+      }
+    },
+    {
+      "jsonrpc": "2.0", "id": "mail",
+      "result": {
+        "target": {"authority": "10000000-0000-4000-8000-000000000001", "kind": "agent", "id": "a1"},
+        "id": "80000000-0000-4000-8000-000000000008",
+        "accepted": true
       }
     },
     {
@@ -181,6 +214,14 @@
       }
     },
     {
+      "jsonrpc": "2.0", "id": "next", "method": "requests.list",
+      "params": {
+        "target": {"authority": "10000000-0000-4000-8000-000000000001", "kind": "execution", "id": "e1"},
+        "after": "50000000-0000-4000-8000-000000000005", "wait_ms": 10
+      }
+    },
+    {"jsonrpc": "2.0", "id": "next", "result": {"items": []}},
+    {
       "jsonrpc": "2.0",
       "id": "11",
       "method": "requests.respond",
@@ -230,7 +271,7 @@
       "method": "intervention.submit",
       "params": {
         "target": {"authority": "10000000-0000-4000-8000-000000000001", "kind": "execution", "id": "e1"},
-        "id": "50000000-0000-4000-8000-000000000005",
+        "id": "70000000-0000-4000-8000-000000000007",
         "mode": "interrupt"
       }
     },
@@ -239,7 +280,7 @@
       "id": "12",
       "result": {
         "execution": {"authority": "10000000-0000-4000-8000-000000000001", "kind": "execution", "id": "e1"},
-        "id": "50000000-0000-4000-8000-000000000005",
+        "id": "70000000-0000-4000-8000-000000000007",
         "mode": "interrupt",
         "closed": false,
         "evidence": [{"stage": "accepted", "at": "2026-01-01T00:00:00.000Z", "elapsed_ms": 0}]
@@ -251,7 +292,7 @@
       "method": "intervention.get",
       "params": {
         "target": {"authority": "10000000-0000-4000-8000-000000000001", "kind": "execution", "id": "e1"},
-        "id": "50000000-0000-4000-8000-000000000005",
+        "id": "70000000-0000-4000-8000-000000000007",
         "after": 1,
         "wait_ms": 200
       }
@@ -261,7 +302,7 @@
       "id": "13",
       "result": {
         "execution": {"authority": "10000000-0000-4000-8000-000000000001", "kind": "execution", "id": "e1"},
-        "id": "50000000-0000-4000-8000-000000000005",
+        "id": "70000000-0000-4000-8000-000000000007",
         "mode": "interrupt",
         "closed": true,
         "evidence": [
@@ -276,7 +317,7 @@
       "method": "events.read",
       "params": {
         "target": {"authority": "10000000-0000-4000-8000-000000000001", "kind": "execution", "id": "e1"},
-        "after": 2
+        "after": 5
       }
     },
     {
@@ -285,13 +326,13 @@
       "result": {
         "items": [
           {
-            "seq": 3,
+            "seq": 6,
             "type": "execution.ended",
             "at": "2026-01-01T00:00:00.117Z",
             "data": {"state": "interrupted"}
           }
         ],
-        "cursor": 3,
+        "cursor": 6,
         "closed": true
       }
     },
@@ -324,6 +365,71 @@
   ],
   "invalid": [
     {
+      "jsonrpc": "2.0", "id": "previous", "method": "hello",
+      "params": {
+        "version": "0.2",
+        "authority": "20000000-0000-4000-8000-000000000002",
+        "target": "10000000-0000-4000-8000-000000000001",
+        "token": "EXAMPLE_ONLY_DO_NOT_USE_AS_A_TOKEN"
+      }
+    },
+    {
+      "jsonrpc": "2.0", "id": "wrong-target", "method": "messages.send",
+      "params": {
+        "target": {"authority": "10000000-0000-4000-8000-000000000001", "kind": "execution", "id": "e1"},
+        "id": "80000000-0000-4000-8000-000000000008", "text": "Misrouted message"
+      }
+    },
+    {
+      "jsonrpc": "2.0", "id": "forged", "method": "messages.send",
+      "params": {
+        "target": {"authority": "10000000-0000-4000-8000-000000000001", "kind": "agent", "id": "a1"},
+        "id": "80000000-0000-4000-8000-000000000008", "text": "Forged origin", "sender": "reviewer"
+      }
+    },
+    {
+      "jsonrpc": "2.0", "id": "misleading",
+      "result": {
+        "target": {"authority": "10000000-0000-4000-8000-000000000001", "kind": "agent", "id": "a1"},
+        "id": "80000000-0000-4000-8000-000000000008", "accepted": true, "model_visible": true
+      }
+    },
+    {
+      "jsonrpc": "2.0", "id": "bad-cursor", "method": "requests.list",
+      "params": {
+        "target": {"authority": "10000000-0000-4000-8000-000000000001", "kind": "execution", "id": "e1"},
+        "after": 16
+      }
+    },
+    {
+      "jsonrpc": "2.0", "id": "invalid-snapshot",
+      "result": {
+        "ref": {"authority": "10000000-0000-4000-8000-000000000001", "kind": "execution", "id": "e1"},
+        "state": "active", "cursor": 2, "modes": [], "allowed": [],
+        "observations": [], "progress": {"text": "Undeclared progress"}
+      }
+    },
+    {
+      "jsonrpc": "2.0", "id": "missing-outcome",
+      "result": {
+        "items": [{
+          "seq": 4, "type": "operation.ended", "at": "2026-01-01T00:00:00.004Z",
+          "data": {"operation_id": "op1", "kind": "execute"}
+        }],
+        "cursor": 4, "closed": false
+      }
+    },
+    {
+      "jsonrpc": "2.0", "id": "unwitnessed-outcome",
+      "result": {
+        "items": [{
+          "seq": 3, "type": "operation.requested", "at": "2026-01-01T00:00:00.003Z",
+          "data": {"operation_id": "op1", "kind": "execute", "outcome": "succeeded"}
+        }],
+        "cursor": 3, "closed": false
+      }
+    },
+    {
       "jsonrpc": "2.0", "id": "a", "result": {"items": [
         {"id": "40000000-0000-4000-8000-000000000004", "kind": "approval", "blocking": false, "prompt": "Permit?"}
       ]}
@@ -348,7 +454,7 @@
       "id": 1,
       "method": "hello",
       "params": {
-        "version": "0.2",
+        "version": "0.3",
         "authority": "20000000-0000-4000-8000-000000000002",
         "target": "10000000-0000-4000-8000-000000000001",
         "token": "EXAMPLE_ONLY_DO_NOT_USE_AS_A_TOKEN"
@@ -359,7 +465,7 @@
       "id": "1",
       "method": "hello",
       "params": {
-        "version": "0.2",
+        "version": "0.3",
         "authority": "20000000-0000-4000-8000-000000000002",
         "target": "10000000-0000-4000-8000-000000000001",
         "token": "EXAMPLE_ONLY_DO_NOT_USE_AS_A_TOKEN"
@@ -370,7 +476,7 @@
       "id": "1",
       "method": "hello",
       "params": {
-        "version": "0.2",
+        "version": "0.3",
         "authority": "20000000-0000-4000-8000-000000000002",
         "target": "10000000-0000-4000-8000-000000000001",
         "token": "too_short"
@@ -513,6 +619,7 @@
         "state": "completed",
         "cursor": 1,
         "modes": ["interrupt"],
+        "observations": [],
         "allowed": ["interrupt"]
       }
     },
@@ -528,7 +635,7 @@
     {
       "jsonrpc": "2.0",
       "id": "1",
-      "result": {"version": "0.2", "authority": "10000000-0000-4000-8000-000000000001"},
+      "result": {"version": "0.3", "authority": "10000000-0000-4000-8000-000000000001"},
       "error": {"code": -32603, "message": "Internal error"}
     },
     {"jsonrpc": "2.0", "id": "17", "error": {"code": "stale", "message": "Invalid code type"}},

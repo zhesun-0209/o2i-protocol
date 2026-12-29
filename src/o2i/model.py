@@ -1,4 +1,4 @@
-"""Identity, scope and input validation for O2I 0.2."""
+"""Identity, scope and input validation for O2I."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-VERSION = "0.2"
+VERSION = "0.3"
 KINDS = ("agent", "context", "execution")
 MODES = ("steer", "interrupt")
 SCOPES = frozenset(
@@ -17,6 +17,8 @@ SCOPES = frozenset(
         "observe.status",
         "observe.events",
         "observe.artifacts",
+        "message.send",
+        "message.send_unscoped",
         "intervene.steer",
         "intervene.interrupt",
         "respond.input",

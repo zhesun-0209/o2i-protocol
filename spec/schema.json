@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "O2I v0.2 JSON-RPC frame",
+  "title": "O2I v0.3 JSON-RPC frame",
   "description": "One parsed frame per validation. Implementations also enforce UTF-8 byte bounds, integer token types, method correlation, access, ordering and state constraints.",
   "oneOf": [{"$ref": "#/$defs/request"}, {"$ref": "#/$defs/success"}, {"$ref": "#/$defs/failure"}],
   "$defs": {
@@ -40,7 +40,7 @@
       "type": "object",
       "required": ["version", "authority", "target", "token"],
       "properties": {
-        "version": {"const": "0.2"},
+        "version": {"const": "0.3"},
         "authority": {"$ref": "#/$defs/uuid"},
         "target": {"$ref": "#/$defs/uuid"},
         "token": {"type": "string", "pattern": "^[A-Za-z0-9_-]{32,128}$", "not": {"pattern": "[\\r\\n]"}}
@@ -137,7 +137,27 @@
       "properties": {"target": {"$ref": "#/$defs/executionRef"}, "id": {"$ref": "#/$defs/id"}},
       "additionalProperties": false
     },
-    "requests.list": {"$ref": "#/$defs/execution.get"},
+    "messages.send": {
+      "type": "object",
+      "required": ["target", "id", "text"],
+      "properties": {
+        "target": {"$ref": "#/$defs/agentRef"},
+        "context": {"$ref": "#/$defs/contextRef"},
+        "id": {"$ref": "#/$defs/uuid"},
+        "text": {"$ref": "#/$defs/text"}
+      },
+      "additionalProperties": false
+    },
+    "requests.list": {
+      "type": "object",
+      "required": ["target"],
+      "properties": {
+        "target": {"$ref": "#/$defs/executionRef"},
+        "after": {"$ref": "#/$defs/uuid"},
+        "wait_ms": {"type": "integer", "minimum": 0, "maximum": 15000}
+      },
+      "additionalProperties": false
+    },
     "requests.respond": {
       "type": "object",
       "required": ["target", "id", "answer"],
@@ -187,6 +207,9 @@
           "properties": {"method": {"const": "artifacts.read"}, "params": {"$ref": "#/$defs/artifacts.read"}}
         },
         {
+          "properties": {"method": {"const": "messages.send"}, "params": {"$ref": "#/$defs/messages.send"}}
+        },
+        {
           "properties": {"method": {"const": "requests.list"}, "params": {"$ref": "#/$defs/requests.list"}}
         },
         {
@@ -200,7 +223,7 @@
     "helloResult": {
       "type": "object",
       "required": ["version", "authority"],
-      "properties": {"version": {"const": "0.2"}, "authority": {"$ref": "#/$defs/uuid"}},
+      "properties": {"version": {"const": "0.3"}, "authority": {"$ref": "#/$defs/uuid"}},
       "additionalProperties": false
     },
     "resource": {
@@ -230,19 +253,65 @@
       },
       "additionalProperties": false
     },
+    "operationKind": {"enum": ["read", "search", "write", "execute", "interact", "delegate", "other"]},
+    "operation": {
+      "type": "object",
+      "required": ["operation_id", "kind"],
+      "properties": {
+        "operation_id": {"$ref": "#/$defs/id"},
+        "kind": {"$ref": "#/$defs/operationKind"}
+      }
+    },
+    "openOperation": {
+      "$ref": "#/$defs/operation",
+      "required": ["phase"],
+      "properties": {"phase": {"enum": ["requested", "started"]}},
+      "unevaluatedProperties": false
+    },
+    "operationResult": {
+      "$ref": "#/$defs/operation",
+      "required": ["outcome"],
+      "properties": {
+        "outcome": {"enum": ["succeeded", "failed", "denied", "cancelled", "unknown"]},
+        "artifact": {"$ref": "#/$defs/id"}
+      },
+      "unevaluatedProperties": false
+    },
+    "progress": {
+      "type": "object",
+      "required": ["text"],
+      "properties": {
+        "text": {"type": "string", "minLength": 1, "maxLength": 2048, "description": "At most 2048 UTF-8 bytes."}
+      },
+      "additionalProperties": false
+    },
     "snapshot": {
       "type": "object",
-      "required": ["ref", "state", "cursor", "modes", "allowed"],
+      "required": ["ref", "state", "cursor", "modes", "allowed", "observations"],
       "properties": {
         "ref": {"$ref": "#/$defs/executionRef"},
         "state": {"anyOf": [{"const": "active"}, {"$ref": "#/$defs/terminal"}]},
         "cursor": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
         "modes": {"$ref": "#/$defs/modes"},
         "allowed": {"$ref": "#/$defs/modes"},
+        "observations": {
+          "type": "array", "items": {"enum": ["operations", "progress"]}, "uniqueItems": true
+        },
+        "open_operations": {"type": "array", "items": {"$ref": "#/$defs/openOperation"}, "maxItems": 64},
+        "operations_truncated": {"type": "boolean"},
+        "progress": {"$ref": "#/$defs/progress"},
         "agent": {"$ref": "#/$defs/agentRef"},
         "context": {"$ref": "#/$defs/contextRef"}
       },
       "additionalProperties": false,
+      "dependentSchemas": {
+        "open_operations": {
+          "required": ["operations_truncated"],
+          "properties": {"observations": {"contains": {"const": "operations"}}}
+        },
+        "operations_truncated": {"required": ["open_operations"]},
+        "progress": {"properties": {"observations": {"contains": {"const": "progress"}}}}
+      },
       "allOf": [
         {
           "if": {
@@ -296,7 +365,19 @@
           }
         },
         {
-          "properties": {"type": {"not": {"pattern": "^execution\\."}}}
+          "properties": {
+            "type": {"enum": ["operation.requested", "operation.started"]},
+            "data": {"$ref": "#/$defs/operation", "unevaluatedProperties": false}
+          }
+        },
+        {
+          "properties": {"type": {"const": "operation.ended"}, "data": {"$ref": "#/$defs/operationResult"}}
+        },
+        {
+          "properties": {"type": {"const": "progress.updated"}, "data": {"$ref": "#/$defs/progress"}}
+        },
+        {
+          "properties": {"type": {"not": {"pattern": "^(execution|operation|progress)\\."}}}
         }
       ]
     },
@@ -324,6 +405,16 @@
       "required": ["text"],
       "properties": {
         "text": {"type": "string", "minLength": 1, "maxLength": 65536, "description": "At most 65536 UTF-8 bytes."}
+      },
+      "additionalProperties": false
+    },
+    "messageAccepted": {
+      "type": "object",
+      "required": ["target", "id", "accepted"],
+      "properties": {
+        "target": {"$ref": "#/$defs/agentRef"},
+        "id": {"$ref": "#/$defs/uuid"},
+        "accepted": {"const": true}
       },
       "additionalProperties": false
     },
@@ -496,6 +587,7 @@
         {"$ref": "#/$defs/responseReceipt"},
         {"$ref": "#/$defs/artifactPage"},
         {"$ref": "#/$defs/artifact"},
+        {"$ref": "#/$defs/messageAccepted"},
         {"$ref": "#/$defs/pendingPage"},
         {"$ref": "#/$defs/resolved"}
       ]
