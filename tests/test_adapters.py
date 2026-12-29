@@ -7,7 +7,9 @@ from uuid import uuid4
 import pytest
 
 from o2i.adapters import ClaudeResponse, CodexTurn
-from o2i.runtime import STALE, UNSUPPORTED, Authority
+from o2i.model import Grant
+from o2i.protocol import dispatch
+from o2i.runtime import DENIED, STALE, UNSUPPORTED, Authority
 from o2i.wire import RpcError
 
 
@@ -106,6 +108,62 @@ async def test_codex_echo_can_precede_rpc_return():
     receipt = submit(binding, "go")
     await wait_for_stage(receipt, "delivered")
     assert evidence(receipt) == ["accepted", "delivered"]
+
+
+async def test_codex_two_observers_only_one_can_steer():
+    calls = []
+
+    async def rpc(method, params):
+        calls.append((method, params))
+        return {"turnId": "turn"}
+
+    owner = Authority()
+    binding = CodexTurn(owner, thread_id="thread", turn_id="turn", rpc=rpc)
+    ref = binding.execution.ref
+    target = {"target": ref.wire()}
+    reader = Grant({"observe.status", "observe.events"}, {ref})
+    reviewer = Grant(reader.scopes | {"intervene.steer"}, {ref})
+    binding.notify("item/started", item(None))
+    for peer, allowed in [(reader, []), (reviewer, ["steer"])]:
+        status = await dispatch(owner, peer, "execution.get", target)
+        assert status["modes"] == ["interrupt", "steer"]
+        assert status["allowed"] == allowed
+        page = await dispatch(owner, peer, "events.read", target)
+        assert page["items"][-1]["type"] == "activity"
+
+    key = str(uuid4())
+    params = dict(target, id=key, mode="steer", text="Check the units")
+    with pytest.raises(RpcError) as error:
+        await dispatch(owner, reader, "intervention.submit", params)
+    assert error.value.code == DENIED
+    assert not calls and not binding.execution.receipts
+    await dispatch(owner, reviewer, "intervention.submit", params)
+    await wait_for_stage(binding.execution.receipts[key], "acknowledged")
+    assert len(calls) == 1 and calls[0][0] == "turn/steer"
+    binding.notify("turn/completed", ended("completed"))
+
+
+async def test_codex_queued_steer_expires_when_the_thread_advances():
+    calls = []
+
+    async def rpc(method, params):
+        calls.append(params["expectedTurnId"])
+        return {"turnId": params["expectedTurnId"]}
+
+    owner = Authority()
+    context = owner.context("draft")
+    first = CodexTurn(owner, thread_id="thread", turn_id="turn", context=context, rpc=rpc)
+    pending = submit(first, "E1 only")
+    # The native terminal event arrives before the scheduled callback can run.
+    first.notify("turn/completed", ended("completed"))
+    second = CodexTurn(owner, thread_id="thread", turn_id="later", context=context, rpc=rpc)
+    await asyncio.sleep(0)
+    assert evidence(pending) == ["accepted", "stale"] and not calls
+    assert second.execution.state == "active" and not second.execution.receipts
+    current = submit(second, "E2 only")
+    await wait_for_stage(current, "acknowledged")
+    assert calls == ["later"]
+    second.notify("turn/completed", ended("completed", "later"))
 
 
 async def test_codex_mismatched_rpc_result_never_confirms_delivery():

@@ -1,0 +1,53 @@
+# Adapter design and compatibility
+
+An observer may join halfway through a run, check progress repeatedly and stay silent. The observer decides when to act. The host decides which actions the observer may take. O2I gives both parties a stable reference for the work in question.
+
+## When to use O2I
+
+If you own one Codex client and need to steer its current turn, the [native API](https://learn.chatgpt.com/docs/app-server) already supports `expectedTurnId`. O2I is useful when independently running peers need the same guarantees across different harnesses.
+
+Consider advice based on execution E1. E1 ends before the advice arrives. Should a future execution receive it?
+
+| Interface | What the sender can rely on |
+| --- | --- |
+| [ACP v2 Preview, session/prompt](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle#prompts-during-active-work) | The agent can accept input during active work. It decides whether the message steers that work or starts new work. |
+| [AHP, steering messages](https://microsoft.github.io/agent-host-protocol/specification/chat-channel#steering-messages) | The host can retain pending input on the chat while idle and consume it when a turn becomes active. |
+| [O2I 0.2, targeted steering](../spec/README.md#5-intervention) | A new steer for E1 expires with E1. The adapter cannot silently apply it to E2. |
+
+These behaviors answer different needs. Chat clients often want a message to survive a turn change. An observer may instead need advice to expire. AHP also supports [turn-specific cancellation](https://microsoft.github.io/agent-host-protocol/reference/chat.html#chat-turncancelled). The comparison above concerns text input. A host can use either protocol alongside O2I if it can enforce the requested boundary.
+
+## Map one unit of work
+
+Capture the execution reference when reading events. Carry that reference through the decision and dispatch. Resolving “current turn” after the observer finishes thinking could select a successor.
+
+| O2I concept | [Codex app-server binding](../src/o2i/adapters/codex.py) | [Claude Agent SDK binding](../src/o2i/adapters/claude.py) |
+| --- | --- | --- |
+| Execution | Bind one `threadId` and `turnId` pair. | Bind one response stream. |
+| Observation | Filter notifications by both IDs. Publish only activity markers and lifecycle events. | Publish lifecycle events from the bound stream. |
+| Steer | Set `expectedTurnId` to the bound turn. Correlate `clientUserMessageId` with `userMessage.clientId` on that turn. | Omit steering. Queued input can reach a later response. |
+| Interrupt | Send the original IDs to `turn/interrupt`. Check the matching `turn/completed` status. | Only an exclusive single-response client can expose [interrupt](https://code.claude.com/docs/en/agent-sdk/python). Check the response's terminal reason. |
+
+The host keeps native handles private. It issues an O2I reference with `authority`, `kind` and `id`. A context groups executions for discovery. Group membership alone grants no access to execution history or controls.
+
+Start with observation only. For each additional operation, identify the native check or exclusive handle that confines its effect to the target. If neither exists, omit that operation. Field translation alone cannot prevent an input queue from crossing execution boundaries.
+
+Keep the two lists in [`execution.get`](../spec/README.md#41-paging-and-subscriptions) distinct. `modes` describes the binding's capabilities. `allowed` narrows those modes to the caller's permissions and current execution state. For example, a reader can see `modes: ["steer", "interrupt"]` and `allowed: []` on the same execution.
+
+## Review an adapter change
+
+Include a mapping like the table above in the pull request. For each advertised operation, supply a deterministic test using an injected native callback. Check these cases as applicable.
+
+| Check | Expected result |
+| --- | --- |
+| Two observers read the same execution | Both see the permitted events. Only a peer with the appropriate grant can act. Reading events never invokes a control callback. |
+| A peer can answer a question but lacks steering permission | A valid request accepts only one answer. An unsolicited steer is denied. Native approval still requires a separate decision. |
+| E1 ends before dispatch and E2 starts | Pending operations for E1 expire. E2 receives nothing. |
+| A peer retries an identical intervention after losing a reply | The same principal, target and intervention ID return the original receipt without a second native call. |
+| The runtime acknowledges input without an echo | Record acknowledgement. Only correlated delivery evidence warrants `delivered`. Only a trusted model request containing that input warrants `model_visible`. |
+| An interrupt races normal completion | Preserve the observed terminal state. An acknowledgement alone cannot establish interruption or process exit. |
+
+Use the [adapter checks](../tests/test_adapters.py) and [reply checks](../tests/test_replies.py) as examples. Run the [repository checks](../CONTRIBUTING.md) and the relevant [native probes](adapters.md#reproduce-the-integration-checks). Record runtime and SDK versions, exposed modes and observed evidence. If an upgrade weakens a guarantee, disable the affected mode or retain the last verified version until a regression test demonstrates a safe binding.
+
+## Keep releases compatible
+
+The [wire version](../spec/README.md#31-initialization) is checked for exact equality during `hello`. Track package versions and upstream CLI versions separately. Keep native field changes in the adapter when observable behavior is unchanged. For incompatible changes to fields, permissions or receipt meanings, propose a new wire version with migration examples and update the spec, schema, vectors and tests together. Never rely on peers ignoring unexpected fields.

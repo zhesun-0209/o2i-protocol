@@ -1,14 +1,14 @@
 # O2I · Observation-to-Intervention Protocol
 
-**Join a running agent. Observe its work. Steer or interrupt one specific execution.**
+**Observe work already in progress. Intervene only when needed, on the execution you observed.**
 
 [Specification 0.2](spec/README.md) · [Python SDK](docs/python.md) · [Codex & Claude Code](docs/adapters.md) · [JSON Schema](spec/schema.json) · [中文](docs/zh-CN.md)
 
 [Protocol guide](website/en/guide.md) · [Engineering journal and site source](website/README.md) · [Reproduction versions](website/en/source.md)
 
-What happens when an agent finishes while you're still deciding whether to stop it?
+One agent can check another's progress many times without sending any input. The host grants observation and intervention separately. A reviewer can read progress, a second peer can also steer, and neither needs permission to stop the work.
 
-O2I gives each execution a stable address. If your interrupt for **E1** arrives after **E2** has started, the host rejects it as stale. E2 keeps running. The same rule applies to steering. Another participant can follow the conversation across both executions without owning the session or starting either run.
+What happens if the agent finishes while a reviewer is deciding whether to intervene? O2I gives each execution a stable address. If a new instruction for **E1** arrives after **E2** has started, the host rejects it as stale. E2 keeps running. The reviewer can continue observing and make a fresh decision.
 
 ```mermaid
 sequenceDiagram
@@ -91,7 +91,7 @@ turn.notify(method, params)
 | Claude Agent SDK | Response lifecycle | Unsupported | Exclusive single-response client only |
 | Custom harness | Host-selected events | Opt in | Opt in |
 
-[Binding instructions and native CLI tests](docs/adapters.md) · [Grant and connect](docs/python.md)
+[Binding instructions and native CLI tests](docs/adapters.md) · [Adapter design and compatibility](docs/compatibility.md) · [Grant and connect](docs/python.md)
 
 ## Discovery and trust
 
