@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "o2i-protocol"
-version = "0.3.1"
+version = "0.3.2"
 description = "Observe and intervene in running agent executions"
 requires-python = ">=3.11"
 readme = "README.md"
@@ -20,6 +20,7 @@ Specification = "https://github.com/zhesun-0209/o2i-protocol/blob/main/spec/READ
 o2i = "o2i.cli:main"
 
 [project.optional-dependencies]
+codex = ["websockets>=14.2,<18"]
 agents = ["openai-agents==0.30.0"]
 langgraph = ["langgraph==1.3.6", "langgraph-sdk==0.4.17"]
 review = ["httpx>=0.27,<1"]
