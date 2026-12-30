@@ -5,7 +5,7 @@ from html import escape
 from pathlib import Path
 
 HERE = Path(__file__).parent
-SDK = "v0.3.1"
+SDK = "v0.3.2"
 
 
 def diagram(t):
@@ -201,7 +201,7 @@ o2i demo"""
   <table>
     <thead><tr><th>{t('Adapter', '适配器')}</th><th>{t('One execution', '一次执行')}</th><th>{t('Available controls', '可选控制')}</th><th>{t('Adapter since', '适配器引入版本')}</th></tr></thead>
     <tbody>
-      {row('Codex', 'adapters.md#codex', t('One turn', '一个回合'), t('Steer and interrupt via RPC', '通过 RPC 指导或打断'), "v0.1.0")}
+      {row('Codex', 'codex.md', t('One turn', '一个回合'), t('Steer and interrupt via RPC', '通过 RPC 指导或打断'), "v0.1.0")}
       {row('Claude Code', 'adapters.md#claude-code', t('One response stream', '一次响应流'), t('Interrupt with an exclusive client', '独占客户端时可打断'), "v0.1.0")}
       {row('OpenAI Agents SDK', 'agents.md', t('One streamed run', '一次流式运行'), t('Queue input or request cancellation', '输入排队或请求取消'), "v0.3.1")}
       {row('LangGraph', 'langgraph.md', t('One graph invocation', '一次图运行'), t('Observe locally or interrupt an Agent Server run', '本地只读，Agent Server 可按运行 ID 打断'), "v0.3.1")}
@@ -218,7 +218,7 @@ o2i demo"""
 </main>
 <footer><div class="wrap bar">
   <span>O2I · MIT</span>
-  <a href="{repo}/releases/tag/v0.3.0">v0.3.0 ↗</a>
+  <a href="{release}">{SDK} ↗</a>
   <a href="{archive}">{t("0.2 archive &amp; presentation", "0.2 历史版本与演示")} ↗</a>
 </div></footer>
 </body>
