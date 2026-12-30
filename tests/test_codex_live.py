@@ -469,7 +469,8 @@ async def test_late_attach_from_two_processes(tmp_path):
                         release.set()
                         receipt = await peer.wait_receipt(ref, action["id"])
                         assert receipt["evidence"][-1]["stage"] == "delivered"
-                        assert (await line(reviewer))["closed"]
+                        summary = await line(reviewer)
+                        assert summary["closed"] and summary["receipt"] == receipt
                     # A fresh O2I connection sees the same receipt, including across turns.
                     async with connect_local(Authority(), aid, token, directory=directory) as peer:
                         assert await peer.receipt(ref, action["id"]) == receipt

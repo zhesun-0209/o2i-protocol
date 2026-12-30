@@ -210,3 +210,150 @@ async def test_approval_is_never_answered_and_broken_stream_fails_closed():
         await client.rpc("request", {})
     assert len(ws.sent) == 1 and seen == ["thread/status/changed"]
     assert not client._pending
+
+
+async def test_concurrent_publishers_and_revocation():
+    from tempfile import TemporaryDirectory
+
+    from o2i import Authority, LocalDirectory, connect_local, new_token
+
+    a, b = Codex.bind("a", turn_id="a1"), Codex.bind("b", turn_id="b1")
+    read = Grant({"observe.status", "observe.events", "discover"})
+    key_a, key_b = new_token(), new_token()
+    with TemporaryDirectory(dir="/tmp") as root:
+        d = LocalDirectory(root)
+        ta = asyncio.create_task(a.serve({key_a: read}, directory=d))
+        tb = asyncio.create_task(b.serve({key_b: read}, directory=d))
+        try:
+            async with (
+                asyncio.timeout(5),
+                connect_local(Authority(), a.authority.id, key_a, directory=d) as pa,
+                connect_local(Authority(), b.authority.id, key_b, directory=d) as pb,
+            ):
+                with pytest.raises(RpcError):
+                    async with connect_local(Authority(), a.authority.id, key_b, directory=d):
+                        pytest.fail("A different binding's token was accepted")
+                ref = a.turn.execution.ref
+                with pytest.raises(RpcError):
+                    await pb.status(ref)
+                waiting = asyncio.create_task(pa.read(ref, after=1, wait_ms=15000))
+                approval = asyncio.create_task(a.turn.execution.ask("approval", "Permit?"))
+                await asyncio.sleep(0.02)
+                a.notify("thread/closed", {"threadId": "a"})
+                with pytest.raises(NativeError, match="lost"):
+                    await ta
+                with pytest.raises(ConnectionError):
+                    await waiting
+                with pytest.raises(RuntimeError, match="detached"):
+                    await approval
+                assert [v.authority for v in d.discover()] == [b.authority.id]
+                assert (await pb.status(b.turn.execution.ref))["state"] == "active"
+                replacement = Codex.bind("a", turn_id="a1")
+                assert replacement.turn.execution.ref.authority != ref.authority
+                replacement.detach()
+        finally:
+            a.detach()
+            b.detach()
+            await asyncio.gather(ta, tb, return_exceptions=True)
+        assert not list(d.path.iterdir())
+
+
+async def test_context_reviewer_reconnects_without_second_action():
+    import json
+    import os
+    import sys
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    from o2i import LocalDirectory, new_token, serve_local
+
+    calls = []
+
+    async def rpc(method, p):
+        calls.append(p["expectedTurnId"])
+        return {"turnId": p["expectedTurnId"]}
+
+    host = Codex.bind("a", turn_id="one", rpc=rpc)
+    token = new_token()
+    grant = Grant({"observe.events", "observe.status", "intervene.steer", "context.follow"})
+    with TemporaryDirectory(dir="/tmp") as folder:
+        async with (
+            asyncio.timeout(10),
+            serve_local(host.authority, {token: grant}, directory=LocalDirectory(folder)) as server,
+        ):
+            proc = await asyncio.create_subprocess_exec(
+                sys.executable,
+                "-B",
+                "-m",
+                "o2i",
+                "review",
+                host.authority.id,
+                "--directory",
+                folder,
+                "--follow",
+                host.context.id,
+                "--steer",
+                "--retries",
+                "1",
+                env={
+                    **os.environ,
+                    "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src"),
+                    "O2I_TOKEN": token,
+                },
+                stdout=-1,
+                stderr=-1,
+            )
+
+            async def line():
+                return json.loads(await proc.stdout.readline())
+
+            try:
+                assert (await line())["index"] == 0
+                first = host.turn.execution
+                first.operation("first", "execute", "ended", outcome="failed")
+                assert (await line())["action"] == "steer"
+                link = next(iter(server.links))
+                await link.peer.close()
+                while not any(p is not link for p in server.links):
+                    await asyncio.sleep(0.01)
+                first.operation("second", "execute", "ended", outcome="failed")
+                assert (await line())["action"] == "observe"
+                notify(host, "turn/completed", thread="a", status="completed")
+                assert (await line())["closed"]
+                notify(host, "turn/started", turn="two", thread="a")
+                assert (await line())["index"] == 1
+                host.turn.execution.operation("other", "execute", "ended", outcome="failed")
+                assert (await line())["action"] == "steer"
+                assert calls == ["one", "two"]
+            finally:
+                if proc.returncode is None:
+                    proc.kill()
+                await proc.wait()
+
+
+async def test_managed_start_owns_one_request(monkeypatch):
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    class Client:
+        async def rpc(self, method, params):
+            if method == "thread/start":
+                return {"thread": {"id": "t"}}
+            assert method == "turn/start"
+            entered.set()
+            await release.wait()
+            notify(self, "turn/started")
+            return {"turn": {"id": "one"}}
+
+    @asynccontextmanager
+    async def launch(path, cwd):
+        yield Client()
+
+    monkeypatch.setattr(native, "launched", launch)
+    async with Codex.launch() as managed:
+        first = asyncio.create_task(managed.start("first"))
+        await asyncio.wait_for(entered.wait(), 1)
+        with pytest.raises(NativeError):
+            await managed.start("raced")
+        release.set()
+        await first
+        assert len(managed.authority.executions) == 1

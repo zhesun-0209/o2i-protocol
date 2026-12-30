@@ -18,9 +18,9 @@ async def _review(options, token):
     owner = options.authority
     notify = Ref(owner, "agent", options.notify) if options.notify else None
     follow = Ref(owner, "context", options.follow) if options.follow else None
-    context = (
-        Ref(owner, "context", options.context) if options.context else follow if notify else None
-    )
+    context = Ref(owner, "context", options.context) if options.context else None
+    if notify and context is None:
+        context = follow
     directory = LocalDirectory(options.directory)
     cursor = options.after if follow else 0
     session = None
@@ -30,6 +30,7 @@ async def _review(options, token):
             async with connect_local(Authority(), owner, token, directory=directory) as remote:
                 while True:
                     if session is None:
+                        submitted = None
                         if follow:
                             target = await anext(remote.follow(follow, after=cursor))
                             print(json.dumps({"execution": target.id, "index": cursor}), flush=True)
@@ -49,17 +50,17 @@ async def _review(options, token):
                     while not session.closed:
                         rows = await session.review(wait_ms=0 if options.once else 15000)
                         for row in rows:
+                            if row["action"] == "steer":
+                                submitted = row["id"]
                             print(json.dumps({"execution": target.id, **row}), flush=True)
                         if options.once:
                             return
                     if not follow:
                         return
-                    print(
-                        json.dumps(
-                            {"execution": target.id, "closed": True, "cursor": session.cursor}
-                        ),
-                        flush=True,
-                    )
+                    summary = {"execution": target.id, "closed": True, "cursor": session.cursor}
+                    if submitted:
+                        summary["receipt"] = await remote.receipt(target, submitted)
+                    print(json.dumps(summary), flush=True)
                     cursor += 1
                     session = None
         except (OSError, LookupError):
@@ -83,7 +84,7 @@ def main():
     commands.add_parser("demo", help="Run a two-process offline demonstration")
     discover = commands.add_parser("discover", help="List local candidates without connecting")
     discover.add_argument("--directory", help="Private runtime directory")
-    review = commands.add_parser("review", help="Watch one local execution. Read-only by default.")
+    review = commands.add_parser("review", help="Review one execution or follow a context")
     review.add_argument(
         "authority", help="Expected authority UUID. Pass its credential via O2I_TOKEN."
     )
@@ -112,8 +113,11 @@ def main():
         asyncio.run(demo())
     elif options.command in ("review", "sessions", "serve", "attach"):
         token = os.environ.pop("O2I_TOKEN", None)
-        if options.command != "sessions" and not token:
-            parser.error("Set O2I_TOKEN using o2i.new_token() and share it privately.")
+        if options.command != "sessions":
+            from .connection import _valid
+
+            if not _valid(token):
+                parser.error("Set O2I_TOKEN using o2i.new_token() and share it privately.")
         try:
             if options.command == "sessions":
                 print(json.dumps(asyncio.run(Codex.sessions(socket=options.socket)), indent=2))

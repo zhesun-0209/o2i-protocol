@@ -32,6 +32,7 @@ class Codex:
         self._only = only
         self._rpc = rpc
         self._managed = None
+        self._starting = False
         self._closed = asyncio.Event()
         self._lost = False
         self._seen = set()
@@ -123,6 +124,8 @@ class Codex:
                 client.notify = session.notify
                 if session._lost or (pinned and session.turn is None):
                     raise NativeError("Subscription expired during attach")
+                if state == "active" and not current and not session._seen:
+                    raise NativeError("No identifiable turn. Check the active thread and retry.")
                 yield session
             finally:
                 session.detach()
@@ -158,15 +161,21 @@ class Codex:
 
     async def start(self, prompt: str):
         """Only the local owner of an explicitly launched child can supply a prompt."""
-        if self._managed is None or self.turn is not None:
+        if self._managed is None or self.turn is not None or self._starting:
             raise NativeError("Expected an idle managed session")
-        await self._managed(
-            "turn/start",
-            {
-                "threadId": self._thread,
-                "input": [{"type": "text", "text": string(prompt, 65536)}],
-            },
-        )
+        self._starting = True
+        try:
+            result = await self._managed(
+                "turn/start",
+                {
+                    "threadId": self._thread,
+                    "input": [{"type": "text", "text": string(prompt, 65536)}],
+                },
+            )
+            if not self._closed.is_set():
+                self._begin(result["turn"]["id"])
+        finally:
+            self._starting = False
 
     def _begin(self, turn_id):
         string(turn_id, 256)
@@ -191,7 +200,7 @@ class Codex:
             raise NativeError("Detached")
         return await self._rpc(method, params)
 
-    def notify(self, method, params):
+    def notify(self, method, params, *, artifact=None):
         """Consume ordered notifications from the selected thread. Ignore server requests."""
         if self._closed.is_set() or method not in _EVENTS or params.get("threadId") != self._thread:
             return
@@ -202,7 +211,7 @@ class Codex:
         elif method == "turn/started":
             self._begin(params["turn"]["id"])
         elif self.turn:
-            self.turn.notify(method, params)
+            self.turn.notify(method, params, artifact=artifact)
             if self.turn.execution.state != "active":
                 self.turn = None
 

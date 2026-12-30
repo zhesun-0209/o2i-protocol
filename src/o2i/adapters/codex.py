@@ -56,17 +56,7 @@ class CodexTurn:
         """Release capabilities without claiming that the underlying turn ended."""
         self._rpc = None
         self._pending.clear()
-        work = self.execution
-        work.modes = frozenset()
-        work.handler = None
-        work.pending.clear()
-        for receipt in work.receipts.values():
-            if not receipt.closed:
-                if receipt.evidence[-1]["stage"] == "delivered":
-                    receipt.closed = True
-                    receipt.wake()
-                else:
-                    receipt.add("unknown" if receipt.dispatched else "stale")
+        self.execution.release()
 
     def invite(self, prompt: str, *, recipient: str) -> str:
         """Offer one reply to an explicit message from this turn."""

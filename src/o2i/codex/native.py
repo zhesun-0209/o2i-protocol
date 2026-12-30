@@ -67,6 +67,7 @@ class AppServer:
         self._pending = {}
         self.notify = None
         self.on_loss = None
+        self.failure = None
         self._reader = asyncio.create_task(self._read())
 
     async def _read(self):
@@ -81,13 +82,14 @@ class AppServer:
                 future = self._pending.get(packet["id"])
                 if future is not None and not future.done():
                     future.set_result(packet)
-        except Exception:
+        except Exception as exc:
             # A malformed frame or broken transport invalidates this subscription.
-            pass
+            self.failure = type(exc).__name__
         finally:
             for pending in self._pending.values():
                 if not pending.done():
-                    pending.set_exception(NativeError("Codex connection lost"))
+                    reason = f" ({self.failure})" if self.failure else ""
+                    pending.set_exception(NativeError(f"Codex connection lost{reason}"))
             if self.on_loss is not None:
                 self.on_loss()
 

@@ -31,7 +31,11 @@ def configure(commands):
         parser.add_argument("--socket", help="Existing native Unix socket (default: local daemon)")
         parser.add_argument("--directory", help="Private directory for O2I discovery")
         parser.add_argument("--current-turn", action="store_true", help="Exclude successor turns")
-        parser.add_argument("--allow-steer", action="store_true", help="Permit targeted guidance")
+        parser.add_argument(
+            "--allow-steer",
+            action="store_true",
+            help="Permit targeted guidance on each included turn",
+        )
         parser.add_argument(
             "--allow-interrupt", action="store_true", help="Permit targeted interruption"
         )

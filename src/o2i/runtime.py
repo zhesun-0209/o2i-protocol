@@ -248,12 +248,19 @@ class Execution(Signal):
         if self.state != "active":
             raise RuntimeError("Terminal states cannot change")
         self.state = state
-        # Keep public history and receipts, release the adapter's native handles.
-        self.handler = None
         self._record("execution.ended", {"state": state})
+        self.release()
+
+    def release(self):
+        """Retire input and settle pending receipts without inventing a terminal event."""
+        state = self.state
+        self.handler = None
+        if state == "active":
+            self.modes = frozenset()
         for pending in self.pending.values():
             if pending.future is not None and not pending.future.done():
-                pending.future.set_exception(RuntimeError("Execution ended"))
+                reason = "Binding detached" if state == "active" else "Execution ended"
+                pending.future.set_exception(RuntimeError(reason))
         self.pending.clear()
         for receipt in self.receipts.values():
             if receipt.closed:
