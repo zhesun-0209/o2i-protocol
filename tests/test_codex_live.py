@@ -4,8 +4,11 @@ import asyncio
 import json
 import os
 import shutil
+import sys
 from contextlib import suppress
+from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
@@ -45,14 +48,8 @@ def user_inputs(request, thread, turn_id):
     ]
 
 
-async def run_codex(tmp_path, directory, inspect_input, *, review=False):
-    codex = shutil.which("codex")
-    assert codex, "Install codex before opting into the CLI test"
-    requests = asyncio.Queue()
-    closing = asyncio.Event()
-    command = "printf o2i-failure-marker; exit 9"
-    tool_call = "call_" + uuid4().hex
-    offer_tool = review
+def responses_fixture(requests, closing, inspect_input, tool_call=None, only_thread=None):
+    offer_tool = bool(tool_call)
 
     async def responses(reader, writer):
         nonlocal offer_tool
@@ -78,17 +75,25 @@ async def run_codex(tmp_path, directory, inspect_input, *, review=False):
             send("response.created", response={"id": rid, "status": "in_progress"})
             await writer.drain()
             release = asyncio.Event()
-            requests.put_nowait((json.loads(body) if inspect_input else None, release))
-            if not closing.is_set():
+            request = json.loads(body) if inspect_input else None
+            selected = (
+                not only_thread
+                or request.get("client_metadata", {}).get("thread_id") == only_thread[0]
+            )
+            if selected:
+                requests.put_nowait((request, release))
+            if selected and not closing.is_set():
                 await release.wait()
-            if offer_tool:
+            if selected and offer_tool:
                 offer_tool = False
                 item = {
                     "type": "function_call",
                     "id": "fc_" + rid,
                     "name": "exec_command",
                     "call_id": tool_call,
-                    "arguments": json.dumps({"cmd": command, "login": False}),
+                    "arguments": json.dumps(
+                        {"cmd": "printf o2i-failure-marker; exit 9", "login": False}
+                    ),
                 }
             else:
                 item = {
@@ -104,6 +109,16 @@ async def run_codex(tmp_path, directory, inspect_input, *, review=False):
         finally:
             writer.close()
 
+    return responses
+
+
+async def run_codex(tmp_path, directory, inspect_input, *, review=False):
+    codex = shutil.which("codex")
+    assert codex, "Install codex before opting into the CLI test"
+    requests = asyncio.Queue()
+    closing = asyncio.Event()
+    tool_call = "call_" + uuid4().hex if review else None
+    responses = responses_fixture(requests, closing, inspect_input, tool_call)
     authority = Authority()
     token = new_token()
     grant = Grant(
@@ -313,3 +328,194 @@ async def run_codex(tmp_path, directory, inspect_input, *, review=False):
             pump.cancel()
             with suppress(asyncio.CancelledError):
                 await pump
+
+
+async def test_late_attach_from_two_processes(tmp_path):
+    """A real app-server owns two threads before a standalone host and reviewer connect."""
+    pytest.importorskip("websockets.asyncio.client")
+    import websockets
+
+    from o2i import Ref, RpcError
+    from o2i.codex import Codex, native
+
+    requests, closing, selected = asyncio.Queue(), asyncio.Event(), []
+    responses = responses_fixture(requests, closing, True, uuid4().hex, selected)
+    token = new_token()
+    clients = []
+
+    async def cli(*args):
+        env = {
+            **os.environ,
+            "O2I_TOKEN": token,
+            "PYTHONPATH": os.pathsep.join(
+                [
+                    str(Path(__file__).resolve().parents[1] / "src"),
+                    str(Path(websockets.__file__).resolve().parents[1]),
+                ]
+            ),
+        }
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable, "-B", "-m", "o2i", *args, env=env, stdout=-1, stderr=-1
+        )
+        clients.append(proc)
+        return proc
+
+    async def line(proc):
+        raw = await proc.stdout.readline()
+        if not raw:
+            pytest.fail((await proc.stderr.read()).decode()[-600:])
+        assert token.encode() not in raw
+        return json.loads(raw)
+
+    async def start():
+        return (
+            await owner.rpc(
+                "turn/start",
+                {"threadId": thread, "input": [{"type": "text", "text": "verify fixture"}]},
+            )
+        )["turn"]["id"]
+
+    async with (
+        asyncio.timeout(35),
+        await asyncio.start_server(responses, "127.0.0.1", 0) as http,
+    ):
+        port = http.sockets[0].getsockname()[1]
+        scratch = tmp_path / "scratch"
+        scratch.mkdir()
+        env = {
+            "PATH": os.environ["PATH"],
+            "HOME": str(tmp_path),
+            "CODEX_HOME": str(tmp_path),
+            "TMPDIR": str(scratch),
+            "NO_PROXY": "127.0.0.1,localhost",
+            "HTTP_PROXY": "http://127.0.0.1:1",
+            "HTTPS_PROXY": "http://127.0.0.1:1",
+        }
+        (tmp_path / "config.toml").write_text(
+            'model_provider = "fixture"\nmodel = "fixture"\ncheck_for_update_on_startup = false\n'
+            '[model_providers.fixture]\nname = "Fixture"\n'
+            f'base_url = "http://127.0.0.1:{port}/v1"\nwire_api = "responses"\nrequires_openai_auth = false\n'
+        )
+        with TemporaryDirectory(dir="/tmp") as folder, patch.dict(os.environ, env, clear=True):
+            sock = str(Path(folder) / "codex.sock")
+            directory = LocalDirectory(Path(folder) / "o2i")
+            async with native.launched(Path(sock), tmp_path) as owner:
+                try:
+
+                    async def new_thread():
+                        row = await owner.rpc(
+                            "thread/start",
+                            {
+                                "cwd": str(tmp_path),
+                                "approvalPolicy": "never",
+                                "sandbox": "read-only",
+                            },
+                        )
+                        return row["thread"]["id"]
+
+                    thread, neighbor = await new_thread(), await new_thread()
+                    selected.append(thread)
+                    e1 = await start()
+                    _, release = await requests.get()
+                    rows = await Codex.sessions(socket=sock)
+                    assert {x["thread"] for x in rows} == {thread, neighbor}
+                    host = await cli(
+                        "attach",
+                        "codex",
+                        "--socket",
+                        sock,
+                        "--thread",
+                        thread,
+                        "--directory",
+                        str(directory.path),
+                        "--allow-steer",
+                        "--allow-interrupt",
+                        "--show-mail",
+                    )
+                    hello = await line(host)
+                    assert hello["execution"]
+                    aid = hello["authority"]
+                    ref = Ref(aid, "execution", hello["execution"])
+                    ctx = Ref(aid, "context", hello["context"])
+                    agent = Ref(aid, "agent", hello["agent"])
+                    reviewer = await cli(
+                        "review",
+                        aid,
+                        "--follow",
+                        ctx.id,
+                        "--steer",
+                        "--directory",
+                        str(directory.path),
+                    )
+                    assert (await line(reviewer))["execution"] == ref.id
+                    async with connect_local(Authority(), aid, token, directory=directory) as peer:
+                        await peer.send_message(agent, "inbox only", id=str(uuid4()), context=ctx)
+                        assert (await line(host))["text"] == "inbox only"
+                        release.set()
+                        q2, release = await requests.get()
+                        assert "o2i-failure-marker" in str(q2["input"])
+                        action = await line(reviewer)
+                        assert action["action"] == "steer" and action["execution"] == ref.id
+                        ack = await peer.receipt(ref, action["id"], after=1, wait_ms=3000)
+                        assert ack["evidence"][-1]["stage"] in ("acknowledged", "delivered")
+                        # The reviewer can beat the first post-tool model request.
+                        inputs = user_inputs(q2, thread, e1)
+                        if not any("An operation failed" in x for x in inputs):
+                            release.set()
+                            q3, release = await asyncio.wait_for(requests.get(), 5)
+                            inputs = user_inputs(q3, thread, e1)
+                        assert "inbox only" not in str(inputs)
+                        assert sum("An operation failed" in x for x in inputs) == 1
+                        release.set()
+                        receipt = await peer.wait_receipt(ref, action["id"])
+                        assert receipt["evidence"][-1]["stage"] == "delivered"
+                        assert (await line(reviewer))["closed"]
+                    # A fresh O2I connection sees the same receipt, including across turns.
+                    async with connect_local(Authority(), aid, token, directory=directory) as peer:
+                        assert await peer.receipt(ref, action["id"]) == receipt
+                        e2 = await start()
+                        assert e2 != e1
+                        _, release = await requests.get()
+                        nxt = Ref(aid, "execution", (await line(reviewer))["execution"])
+                        assert nxt != ref
+                        with pytest.raises(RpcError) as stale:
+                            await peer.steer(ref, "too late")
+                        assert stale.value.code == -32002
+                        stop = await peer.interrupt(nxt)
+                        stopped = await peer.wait_receipt(nxt, stop["id"])
+                        assert stopped["evidence"][-1]["stage"] == "interrupted"
+                        release.set()
+                    host.terminate()
+                    assert await host.wait() == 0
+                    assert not directory.discover() and not list(directory.path.iterdir())
+                    assert (await owner.describe(neighbor))["status"] == "idle"
+                    # An idle session with history can be followed without waking it.
+                    async with Codex.attach(thread, socket=sock) as idle:
+                        assert idle.turn is None
+                        e3 = await start()
+                        q, release = await requests.get()
+                        assert "too late" not in str(user_inputs(q, thread, e3))
+                        while not idle.authority.executions:
+                            await idle.authority.changed.wait()
+                        assert idle.turn and not idle.turn.execution.modes
+                    # Detaching mid-turn leaves original work running.
+                    assert await owner.current(thread) == e3
+                    release.set()
+                finally:
+                    closing.set()
+                    for proc in clients:
+                        if proc.returncode is None:
+                            proc.kill()
+                            await proc.wait()
+                    if "release" in locals():
+                        release.set()
+                    while not requests.empty():
+                        requests.get_nowait()[1].set()
+            async with Codex.launch(cwd=tmp_path, control=True) as managed:
+                await managed.start("managed probe")
+                while not managed.authority.executions:
+                    await managed.authority.changed.wait()
+                execution = next(iter(managed.authority.executions.values()))
+                while execution.state == "active":
+                    await execution.changed.wait()
+                assert execution.state == "completed"

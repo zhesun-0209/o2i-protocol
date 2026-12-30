@@ -7,6 +7,7 @@ import os
 
 from .discovery import LocalDirectory
 from .model import VERSION, Ref
+from .wire import RpcError
 
 
 async def _review(options, token):
@@ -15,20 +16,57 @@ async def _review(options, token):
     from .runtime import Authority
 
     owner = options.authority
-    target = Ref(owner, "execution", options.execution)
     notify = Ref(owner, "agent", options.notify) if options.notify else None
-    context = Ref(owner, "context", options.context) if options.context else None
+    follow = Ref(owner, "context", options.follow) if options.follow else None
+    context = (
+        Ref(owner, "context", options.context) if options.context else follow if notify else None
+    )
     directory = LocalDirectory(options.directory)
-    async with connect_local(Authority(), owner, token, directory=directory) as remote:
-        session = Reviewer(
-            remote, target, notify=notify, context=context, steer=options.steer, after=options.after
-        )
-        while not session.closed:
-            rows = await session.review(wait_ms=0 if options.once else 15000)
-            for row in rows:
-                print(json.dumps(row), flush=True)
-            if options.once:
-                return
+    cursor = options.after if follow else 0
+    session = None
+    retries = options.retries
+    while True:
+        try:
+            async with connect_local(Authority(), owner, token, directory=directory) as remote:
+                while True:
+                    if session is None:
+                        if follow:
+                            target = await anext(remote.follow(follow, after=cursor))
+                            print(json.dumps({"execution": target.id, "index": cursor}), flush=True)
+                        else:
+                            target = Ref(owner, "execution", options.execution)
+                        session = Reviewer(
+                            remote,
+                            target,
+                            notify=notify,
+                            context=context,
+                            steer=options.steer,
+                            after=0 if follow else options.after,
+                        )
+                    else:
+                        # Keep the event cursor and action ID across link loss.
+                        session.remote = remote
+                    while not session.closed:
+                        rows = await session.review(wait_ms=0 if options.once else 15000)
+                        for row in rows:
+                            print(json.dumps({"execution": target.id, **row}), flush=True)
+                        if options.once:
+                            return
+                    if not follow:
+                        return
+                    print(
+                        json.dumps(
+                            {"execution": target.id, "closed": True, "cursor": session.cursor}
+                        ),
+                        flush=True,
+                    )
+                    cursor += 1
+                    session = None
+        except (OSError, LookupError):
+            if not retries:
+                raise
+            retries -= 1
+            await asyncio.sleep(0.25)
 
 
 def main():
@@ -36,7 +74,11 @@ def main():
     parser.add_argument("--version", action="version", version=f"O2I wire {VERSION}")
     commands = parser.add_subparsers(dest="command", required=True)
     from .check import configure, run
+    from .codex import Codex, NativeError
+    from .codex.cli import configure as configure_codex
+    from .codex.cli import serve
 
+    configure_codex(commands)
     configure(commands.add_parser("check", help="Check an adapter or inspect a live execution"))
     commands.add_parser("demo", help="Run a two-process offline demonstration")
     discover = commands.add_parser("discover", help="List local candidates without connecting")
@@ -45,12 +87,21 @@ def main():
     review.add_argument(
         "authority", help="Expected authority UUID. Pass its credential via O2I_TOKEN."
     )
-    review.add_argument("execution", help="Exact execution ID")
+    review.add_argument("execution", nargs="?", help="Exact execution ID")
+    review.add_argument("--follow", metavar="CONTEXT", help="Watch each turn of a context")
+    review.add_argument(
+        "--retries", type=int, default=0, help="Reconnect to this authority on link loss"
+    )
     review.add_argument("--directory", help="Private runtime directory")
     review.add_argument("--steer", action="store_true", help="Allow one targeted correction")
     review.add_argument("--notify", metavar="AGENT", help="Send mail when not steering")
     review.add_argument("--context", help="Exact recipient inbox partition")
-    review.add_argument("--after", type=int, default=0, help="Last processed event sequence")
+    review.add_argument(
+        "--after",
+        type=int,
+        default=0,
+        help="Event cursor or number of completed turns with --follow",
+    )
     review.add_argument("--once", action="store_true", help="Read current events and exit")
     options = parser.parse_args()
     if options.command == "check":
@@ -59,13 +110,33 @@ def main():
         from .demo import demo
 
         asyncio.run(demo())
-    elif options.command == "review":
-        token = os.environ.get("O2I_TOKEN")
-        if not token or (options.context and not options.notify) or options.after < 0:
-            parser.error(
-                "Set O2I_TOKEN, use --context only with --notify and pass nonnegative --after"
-            )
-        asyncio.run(_review(options, token))
+    elif options.command in ("review", "sessions", "serve", "attach"):
+        token = os.environ.pop("O2I_TOKEN", None)
+        if options.command != "sessions" and not token:
+            parser.error("Set O2I_TOKEN using o2i.new_token() and share it privately.")
+        try:
+            if options.command == "sessions":
+                print(json.dumps(asyncio.run(Codex.sessions(socket=options.socket)), indent=2))
+            elif options.command == "review":
+                if bool(options.execution) == bool(options.follow) or (
+                    options.follow and options.once
+                ):
+                    parser.error(
+                        "Choose an execution or --follow CONTEXT. Use --once only with an execution."
+                    )
+                if (options.context and not options.notify) or min(
+                    options.after, options.retries
+                ) < 0:
+                    parser.error(
+                        "Use --context only with --notify and nonnegative --after and --retries"
+                    )
+                asyncio.run(_review(options, token))
+            else:
+                asyncio.run(serve(options, token))
+        except (asyncio.CancelledError, KeyboardInterrupt):
+            return
+        except (NativeError, ValueError, OSError, LookupError, RpcError) as error:
+            parser.exit(1, f"o2i: {str(error) or type(error).__name__}\n")
     else:
         entries = LocalDirectory(options.directory).discover()
         print(

@@ -71,9 +71,14 @@ class Codex:
         string(thread_id, 256)
         async with native.connect(socket) as client:
             loaded = {key async for key in client.loaded()}
-            if thread_id not in loaded or not await client.describe(thread_id):
+            info = await client.describe(thread_id) if thread_id in loaded else None
+            if not info:
                 raise NativeError("Select a loaded, non-ephemeral thread from o2i sessions")
-            pinned = await client.current(thread_id) if current_turn else None
+            pinned = (
+                await client.current(thread_id)
+                if current_turn and info["status"] == "active"
+                else None
+            )
             if current_turn and not pinned:
                 raise NativeError("No active turn to pin")
             session = cls(thread_id, client.rpc if control else None, only=pinned)
@@ -88,12 +93,22 @@ class Codex:
             client.notify = buffer
             client.on_loss = session._disconnect
             try:
-                result = await client.rpc(
-                    "thread/resume", {"threadId": thread_id, "excludeTurns": True}
-                )
+                try:
+                    result = await client.rpc(
+                        "thread/resume", {"threadId": thread_id, "excludeTurns": True}
+                    )
+                except native.Refused:
+                    raise NativeError(
+                        "Codex refused the subscription. For an empty thread, send its first "
+                        "prompt in the original client before attaching."
+                    ) from None
                 if result["thread"]["id"] != thread_id:
                     raise NativeError("Codex resumed a different thread")
-                current = await client.current(thread_id)
+                # Idle threads may not have a persisted first turn yet.
+                state = result["thread"]["status"]["type"]
+                if state not in {"active", "idle"}:
+                    raise NativeError("Codex session is no longer available")
+                current = await client.current(thread_id) if state == "active" else None
                 if pinned and current != pinned:
                     raise NativeError("Selected turn ended during attach")
                 # A turn can start or end during the snapshot. Replay in receive order.

@@ -80,7 +80,7 @@ class Fixture:
     async def describe(self, thread):
         if thread == "gone":
             raise native.Refused("unloaded")
-        return {"thread": thread} if thread == "t" else None
+        return {"thread": thread, "status": "active"} if thread == "t" else None
 
     async def current(self, thread):
         return self.current_id
@@ -101,7 +101,7 @@ class Fixture:
                     "item": {"id": "private", "type": "commandExecution", "status": "failed"},
                 },
             )
-            return {"thread": {"id": "t"}}
+            return {"thread": {"id": "t", "status": {"type": "active"}}}
         assert method == "thread/unsubscribe"
         return {"status": "unsubscribed"}
 
@@ -114,7 +114,7 @@ def server(monkeypatch):
 
 
 async def test_no_dormant_resume_or_hidden_threads(server):
-    assert await Codex.sessions() == [{"thread": "t"}]
+    assert await Codex.sessions() == [{"thread": "t", "status": "active"}]
     for name in ("ephemeral", "historical"):
         with pytest.raises(NativeError, match="loaded"):
             async with Codex.attach(name):
