@@ -4,10 +4,11 @@ An observer may join halfway through a run, check progress repeatedly and stay s
 
 ## Tested runtimes
 
-The SDK package and wire versions evolve separately. For SDK 0.3.1 and wire 0.3 the following table records the strongest check performed on each binding.
+The SDK package and wire versions evolve separately. For SDK 0.3.2 and wire 0.3 the following table records the strongest check performed on each binding.
 
 | Binding and baseline | Execution boundary | Verification and limit |
 | --- | --- | --- |
+| [Local Codex attachment](codex.md), CLI 0.177.3 on macOS and 0.180.0 on Linux | One loaded thread per binding and one execution per turn | Late subscription, native same-turn input, scoped mail, a stale target, interruption and a later turn after detach. The local socket requires an accessible app-server. |
 | Codex CLI 0.180.0 | One thread ID and turn ID pair | [Live model](field-notes.md) and deterministic CLI probes. A trusted trace verified the text in a later input to the same turn. The RPC response alone cannot establish this. |
 | Claude Code 2.1.304 and Python SDK 0.2.205 | One response stream | Live model and deterministic CLI probes. A scoped note entered the inbox. No steering. An exclusive client can request interruption. |
 | [OpenAI Agents](agents.md) 0.30.0 with openai 3.76.1 | One streamed run | Real SDK and scripted model. Input is confined to one queue. The queue itself only confirms admission. |

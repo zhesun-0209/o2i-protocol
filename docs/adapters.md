@@ -1,6 +1,6 @@
 # Connecting a running harness
 
-Keep the transport, prompt history and native permissions in your application. Create one binding for each independently identifiable unit of work. Give an authorized peer the resulting `binding.execution.ref`. A context can be reused by later bindings. An execution reference always points at its original work.
+For an existing Codex terminal, start with the [session client](codex.md). The lower-level bindings below let you keep the transport, prompt history and native permissions in your application. Create one binding for each independently identifiable unit of work. Give an authorized peer the resulting `binding.execution.ref`. A context can be reused by later bindings. An execution reference always points at its original work.
 
 | Host integration | One execution | Observation | Steering | Interrupt |
 | --- | --- | --- | --- | --- |

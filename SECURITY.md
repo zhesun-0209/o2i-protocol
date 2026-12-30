@@ -9,6 +9,10 @@ O2I 0.3 assumes a trusted host and deliberately scoped peers. A command sent to 
 - For [TLS](docs/tls.md), provision the intended host, port and authority ID together. Verify the server before sending any secret. UUIDs, labels and client claims do not authenticate a principal. The initial request includes the token, so checking its reply cannot protect against a misconfigured destination.
 - Start with a narrow `Grant` and an exact resource set. Omitting the set covers all current and future resources for the granted scopes. Grant reverse calls independently.
 
+## Local Codex attachment
+
+The native app-server socket is privileged. Connect only to a trusted socket under your account. A binding filters notifications by the selected thread and turn. It never forwards server requests, native IDs, or raw tool arguments to reviewers. The native inventory includes working directories and IDs for local selection. Keep its output private. Each standalone binding creates a new authority. Its CLI grant covers later turns unless the host specifies `--current-turn`. Use distinct tokens across bindings.
+
 ## Observation and agent mail
 
 - All event readers of an execution see the same published data. Keep raw model reasoning, credentials, private prompts, paths and unsanitized logs out of events and progress. Even an artifact ID in an event is visible. `observe.artifacts` covers every published artifact of that execution. Keep restricted evidence outside that shared view.

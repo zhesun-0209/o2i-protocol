@@ -1,6 +1,6 @@
 # One reviewer across harnesses
 
-The [reference policy](../src/o2i/reviewer.py) watches one exact execution. It uses O2I events, grants, optional artifact reads and receipts. Neither the policy nor its CLI imports a native adapter. The host owns the runtime and forwards its [native evidence](adapters.md).
+The [reference policy](../src/o2i/reviewer.py) watches one exact execution. It uses O2I events, grants, optional artifact reads and receipts. The policy uses only O2I client operations. The host owns the runtime and forwards its [native evidence](adapters.md).
 
 ## Try both native paths
 
@@ -20,6 +20,12 @@ The two tests use real CLIs, isolated profiles, local model response fixtures an
 | Claude Code | An SDK tool returns an explicit error. The reviewer sees failure and sends one note to the designated maintainer. The note enters the inbox and appears in neither model request. No intervention was submitted. |
 
 These are integration checks. They do not measure whether guidance improves a model's work. See the [native harness tests](adapters.md#reproduce-the-integration-checks) for the broader suite.
+
+## Follow a session
+
+A [standalone Codex host](codex.md) prints a context ID. Run `o2i review "$AUTHORITY" --follow "$CONTEXT" --retries 2` to stay connected across turns. Start the reviewer while the host is idle when possible. Model initialization after a failure can consume the window in which a recommendation still applies.
+
+With `--follow`, the reviewer starts a separate decision for each execution, prints its ID and reports a settled receipt on closure after a successful steer submission. It preserves the event cursor and the identity of its action when reconnecting to the same authority. The retry budget applies to the whole command. A new process needs an explicit `--after` count of completed executions to skip replay.
 
 ## Attach a separate process
 

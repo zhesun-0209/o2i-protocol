@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.2
+
+The Python SDK adds a [local Codex session client](docs/codex.md). The wire stays at `0.3`.
+
+- Discover loaded Codex threads and attach a standalone server with read-only defaults. Host several independent bindings in one process or supply your own native event reader.
+- Follow an authorized context across turns with an independent reviewer. Pin every intervention to a single turn. Recover the event cursor after a peer disconnect without duplicating the action.
+- Settle pending receipts and revoke controls when the native connection ends. Keep the original terminal running on detach. The optional `codex` extra supplies the Unix WebSocket transport.
+
 ## 0.3.1
 
 SDK update for wire `0.3`. Both peers can keep their existing 0.3 frames, scopes and receipt handling.

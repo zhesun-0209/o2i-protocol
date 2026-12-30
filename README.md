@@ -6,7 +6,21 @@
 
 **O2I lets one agent observe another agent’s work and intervene in exactly the execution it reviewed.** The agents can use different runtimes. Each host decides who may read progress, send a message or change a running execution.
 
-[Quickstart](#quickstart) · [Specification 0.3](spec/README.md) · [Python SDK](docs/python.md) · [Adapter guide](docs/adapter-guide.md) · [Field notes](docs/field-notes.md) · [中文](docs/zh-CN.md)
+[Attach to Codex](docs/codex.md) · [Quickstart](#quickstart) · [Specification 0.3](spec/README.md) · [Python SDK](docs/python.md) · [Adapter guide](docs/adapter-guide.md) · [Field notes](docs/field-notes.md) · [中文](docs/zh-CN.md)
+
+## Join a running Codex session
+
+Leave the original terminal open. In this checkout, install the optional client with `python -m pip install '.[codex]'`. Use `o2i sessions` to find a loaded thread on the local Codex daemon. [Provision a private token](docs/codex.md#start-with-observation) for the host and reviewer, then run them in separate shells.
+
+```sh
+# Host
+o2i attach codex --thread "$THREAD"
+
+# Reviewer, using the authority and context printed by the host
+o2i review "$AUTHORITY" --follow "$CONTEXT"
+```
+
+Both commands default to observation. The reviewer can stay through later turns. To allow targeted guidance, enable `--allow-steer` on the host and `--steer` on the reviewer. Add `--current-turn` to the host to exclude successors. Ctrl-C detaches the host while the original terminal keeps working. [Session guide and failure handling](docs/codex.md)
 
 ## Why target an execution?
 
@@ -39,7 +53,7 @@ sequenceDiagram
 On Linux or macOS with Python 3.11+, run a writer and a reviewer locally. The demo uses two processes, a private Unix socket and deterministic handlers. It needs no model credentials.
 
 ```sh
-git clone --depth 1 --branch v0.3.1 https://github.com/zhesun-0209/o2i-protocol.git
+git clone --depth 1 https://github.com/zhesun-0209/o2i-protocol.git
 cd o2i-protocol
 python3 -m venv .venv
 . .venv/bin/activate
@@ -102,4 +116,4 @@ The [reviewer CLI](docs/reviewer.md) starts in observation-only mode. An adapter
 | Implement a peer | [Duplex transport](docs/transport.md) · [JSON Schema](spec/schema.json) · [Test vectors](spec/vectors.json) |
 | Upgrade or contribute | [Migration from 0.2](spec/README.md#63-upgrade-from-02) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [SDK roadmap](docs/ecosystem.md) |
 
-**Wire 0.3 and Python SDK 0.3.1.** Upgrade both peers together. The reference authority keeps state in memory. No central coordinator is required. Applications own task creation, durable recovery, evaluation and orchestration. [Release artifacts](https://github.com/zhesun-0209/o2i-protocol/releases/tag/v0.3.1) · [Offline developer site](website/README.md) · [MIT license](LICENSE)
+**Wire 0.3 and Python SDK 0.3.2.** The attachment client works with existing wire 0.3 peers. The reference authority keeps state in memory. No central coordinator is required. Applications own task creation, durable recovery, evaluation and orchestration. [Release artifacts](https://github.com/zhesun-0209/o2i-protocol/releases) · [Offline developer site](website/README.md) · [MIT license](LICENSE)
